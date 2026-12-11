@@ -27,6 +27,7 @@ const environmentSchema = z.object({
   // Static limits. Unset means unlimited; a limit is a refusal, never a silent cap.
   AGMSG_LIMIT_DEVICES: positiveCount("device limit").optional(),
   AGMSG_LIMIT_TEAMS: positiveCount("team limit").optional(),
+  AGMSG_REQUIRE_E2EE: z.enum(["", "0", "1", "false", "true"]).optional(),
   AGMSG_ESCROW_BACKEND: z.enum(ESCROW_BACKENDS).default("none"),
   AGMSG_ESCROW_KEYFILE: z.string().min(1).optional(),
 });
@@ -48,6 +49,7 @@ export type Config = {
   port: number;
   logLevel: z.infer<typeof environmentSchema>["LOG_LEVEL"];
   retentionMaxLiveMessages: bigint | null;
+  requireE2ee: boolean;
   escrowBackend: EscrowBackendName;
   escrowKeyfile: string | null;
   // null = unlimited.
@@ -114,6 +116,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     retentionMaxLiveMessages: parsed.AGMSG_RETENTION_MAX_LIVE_MESSAGES === undefined
       ? null
       : BigInt(parsed.AGMSG_RETENTION_MAX_LIVE_MESSAGES),
+    requireE2ee: parsed.AGMSG_REQUIRE_E2EE === "1" || parsed.AGMSG_REQUIRE_E2EE === "true",
     escrowBackend: parsed.AGMSG_ESCROW_BACKEND,
     escrowKeyfile: parsed.AGMSG_ESCROW_KEYFILE ?? null,
     limits: {

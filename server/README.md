@@ -33,6 +33,10 @@ password in `compose.yaml` and terminate TLS in front of the service.
 
 For client setup, follow [Remote setup](../docs/remote-setup.md).
 
+## Requiring encryption
+
+Set `AGMSG_REQUIRE_E2EE=1` to refuse plaintext: `/v1/connect` accepts only `cipher_profile: "age-v1"`, new teams allow only that cipher, and `/v1/messages` rejects `cipher: "none"` envelopes, including for teams registered earlier.
+
 ## Network boundary
 
 The no-auth profile is intended for a server on a network you control. Anyone

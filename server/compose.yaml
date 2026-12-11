@@ -23,6 +23,7 @@ services:
       - HOST=0.0.0.0
       - PORT=8787
       - AGMSG_RETENTION_MAX_LIVE_MESSAGES
+      - AGMSG_REQUIRE_E2EE
     ports:
       - "8787:8787"
 
