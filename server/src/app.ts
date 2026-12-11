@@ -6,6 +6,7 @@ import fp from "fastify-plugin";
 import * as duplicateKeyJson from "json-dup-key-validator";
 import type { Pool } from "pg";
 import { ZodError, z } from "zod";
+import { bearerAuth } from "./auth.js";
 import type { Config } from "./config.js";
 import { errorBody, DatabaseUnavailableError, ProtocolError } from "./errors.js";
 import {
@@ -59,16 +60,10 @@ async function scopedTeamId(
   _pool: Pool,
   request: FastifyRequest,
 ): Promise<string> {
-  // No credential — deliberately. On the remote-sync path, reaching the server
-  // IS the permission, the same way reaching the filesystem is the permission
-  // for a local team. The trust boundary is the network the server sits on
-  // (LAN / tailscale / VPN, or loopback for self-host), not a per-request
-  // secret; see docs/design/remote-sync.md. The team comes from the
-  // Agmsg-Team-ID header alone, and the data-plane operations already reject a
-  // team that does not exist (404), so an unknown id cannot read another team's
-  // data. Do NOT "restore" a credential check here reading this as an
-  // oversight: there is no credential to check. The pre-connect pairing and
-  // per-credential revoke routes this replaced have been removed.
+  // No per-team credential: the team comes from the Agmsg-Team-ID header, and
+  // an unknown id is a 404. The only credential is the optional server-wide
+  // bearer token (auth.ts), checked before this on every data route. Without
+  // one, reaching the server is the permission; see docs/design/remote-sync.md.
   requireProtocol(request);
   return requestedTeamId(request);
 }
@@ -78,11 +73,7 @@ export function createApp(pool: Pool, config: Config): FastifyInstance {
     logger: config.logLevel === "silent" ? false : {
       level: config.logLevel,
       redact: {
-        paths: [
-          // Nothing here issues or accepts one any more, but a client may
-          // still send an Authorization header and it must not reach the log.
-          "req.headers.authorization",
-        ],
+        paths: ["req.headers.authorization"],
         censor: "[REDACTED]",
       },
     },
@@ -113,6 +104,9 @@ async function dataPlaneRoutes(
   opts: { pool: Pool; config: Config },
 ): Promise<void> {
   const { pool, config } = opts;
+  // Per route, not an app-wide hook: an embedding host's own routes must not
+  // inherit it. /v1/health stays open for probes.
+  const authenticated = { onRequest: bearerAuth(config.authTokens ?? []) };
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser(
     "application/json",
@@ -229,25 +223,25 @@ async function dataPlaneRoutes(
     }
   });
 
-  app.get("/v1/capabilities", async (request, reply) => {
+  app.get("/v1/capabilities", authenticated, async (request, reply) => {
     emptyQuerySchema.parse(request.query);
     const teamId = await scopedTeamId(pool, request);
     reply.header("Cache-Control", "no-store");
     return getCapabilities(pool, teamId);
   });
 
-  app.get("/v1/members", async (request) => {
+  app.get("/v1/members", authenticated, async (request) => {
     emptyQuerySchema.parse(request.query);
     return getMembers(pool, await scopedTeamId(pool, request));
   });
 
-  app.get("/v1/messages", async (request) => {
+  app.get("/v1/messages", authenticated, async (request) => {
     const teamId = await scopedTeamId(pool, request);
     const query = messagesQuerySchema.parse(request.query);
     return getMessages(pool, teamId, parseSequence(query.after), query.limit);
   });
 
-  app.post("/v1/messages", { bodyLimit: MAX_REQUEST_BYTES }, async (request) => {
+  app.post("/v1/messages", { ...authenticated, bodyLimit: MAX_REQUEST_BYTES }, async (request) => {
     const teamId = await scopedTeamId(pool, request);
     const body = postMessagesSchema.parse(request.body);
     return postMessages(pool, teamId, body.messages,
@@ -257,7 +251,7 @@ async function dataPlaneRoutes(
       });
   });
 
-  app.post("/v1/read-state/sync", { bodyLimit: MAX_REQUEST_BYTES }, async (request, reply) => {
+  app.post("/v1/read-state/sync", { ...authenticated, bodyLimit: MAX_REQUEST_BYTES }, async (request, reply) => {
     emptyQuerySchema.parse(request.query);
     const teamId = await scopedTeamId(pool, request);
     const body = readStateSyncSchema.parse(request.body);
@@ -268,7 +262,7 @@ async function dataPlaneRoutes(
   // Registers a team the client owns. No credential: reaching the server is the
   // permission, the way reaching the filesystem is locally. The client mints
   // the team_id, so this route never scopes to an existing one.
-  app.post("/v1/connect", { bodyLimit: MAX_REQUEST_BYTES }, async (request, reply) => {
+  app.post("/v1/connect", { ...authenticated, bodyLimit: MAX_REQUEST_BYTES }, async (request, reply) => {
     requireProtocol(request);
     emptyQuerySchema.parse(request.query);
     const body = connectSchema.parse(request.body);
@@ -285,14 +279,14 @@ async function dataPlaneRoutes(
   // UUID by a human. A name is not unique -- only team_id is -- so this always
   // answers with a list and the caller decides; one match is the ordinary case,
   // not a guarantee.
-  app.get("/v1/teams", async (request, reply) => {
+  app.get("/v1/teams", authenticated, async (request, reply) => {
     requireProtocol(request);
     const query = teamLookupQuerySchema.parse(request.query);
     reply.header("Cache-Control", "no-store");
     return resolveTeamsByName(pool, query.name);
   });
 
-  app.get("/v1/teams/:teamId", async (request, reply) => {
+  app.get("/v1/teams/:teamId", authenticated, async (request, reply) => {
     requireProtocol(request);
     emptyQuerySchema.parse(request.query);
     const params = teamParamsSchema.parse(request.params);
@@ -303,7 +297,7 @@ async function dataPlaneRoutes(
   // History is paged rather than returned whole: a team that has been running
   // is thousands of messages, and the caller already has to handle a cursor
   // because retention can move min_available_seq under it mid-pull.
-  app.get("/v1/teams/:teamId/messages", async (request, reply) => {
+  app.get("/v1/teams/:teamId/messages", authenticated, async (request, reply) => {
     requireProtocol(request);
     const params = teamParamsSchema.parse(request.params);
     const query = messagesQuerySchema.parse(request.query);

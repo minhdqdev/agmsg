@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loadAuthTokens, type AuthToken } from "./auth.js";
 
 const environmentSchema = z.object({
   DATABASE_URL: z.string().min(1),
@@ -12,6 +13,8 @@ const environmentSchema = z.object({
     .refine((value) => BigInt(value) <= 9_223_372_036_854_775_807n,
       "retention maximum exceeds signed BIGINT")
     .optional(),
+  AGMSG_AUTH_TOKENS: z.string().optional(),
+  AGMSG_AUTH_TOKENS_FILE: z.string().min(1).optional(),
 });
 
 export type Config = {
@@ -20,6 +23,7 @@ export type Config = {
   port: number;
   logLevel: z.infer<typeof environmentSchema>["LOG_LEVEL"];
   retentionMaxLiveMessages: bigint | null;
+  authTokens?: AuthToken[];
 };
 
 export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config {
@@ -32,5 +36,6 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     retentionMaxLiveMessages: parsed.AGMSG_RETENTION_MAX_LIVE_MESSAGES === undefined
       ? null
       : BigInt(parsed.AGMSG_RETENTION_MAX_LIVE_MESSAGES),
+    authTokens: loadAuthTokens(parsed.AGMSG_AUTH_TOKENS, parsed.AGMSG_AUTH_TOKENS_FILE),
   };
 }

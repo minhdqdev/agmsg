@@ -23,6 +23,8 @@ services:
       - HOST=0.0.0.0
       - PORT=8787
       - AGMSG_RETENTION_MAX_LIVE_MESSAGES
+      - AGMSG_AUTH_TOKENS
+      - AGMSG_AUTH_TOKENS_FILE
     ports:
       - "8787:8787"
 

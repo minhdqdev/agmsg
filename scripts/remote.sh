@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Usage:
-#   remote.sh connect --endpoint <url> [--e2ee] <team>
-#   remote.sh pull --endpoint <url> [--e2ee] [--team-id <uuid>] <team>
+#   remote.sh connect --endpoint <url> [--e2ee] [--token-file <path>] <team>
+#   remote.sh pull --endpoint <url> [--e2ee] [--token-file <path>] [--team-id <uuid>] <team>
 #   remote.sh unlock <team> --bundle <file> --confirm-digest <sha256>
 #   remote.sh unlock <team> --snapshot <file> (--identity <file>|--identity-stdin)
 #     [--confirm-digest <sha256>]
@@ -25,8 +25,11 @@ set -euo pipefail
 #   remote.sh sync restart <team>
 #   remote.sh sync stop <team>
 #   remote.sh reprocess <team>
+#   remote.sh set-token <team> (--token-file <path|-> | --clear)
 #   remote.sh disconnect <team>
 #   remote.sh forget [--yes] <team>
+#
+# A server that requires a token takes it from --token-file or AGMSG_REMOTE_TOKEN.
 #
 # Team-scoped cloud/self-hosted sync connection. The OSS CLI never assumes or
 # defaults to a server, so <endpoint> is always required. `connect` registers a
@@ -152,10 +155,10 @@ _remote_ensure_team() {
 # continued sync uses; keeping a second parser here caused the two paths to
 # disagree on five URL forms (#722).
 #
-# What plaintext costs, stated where it is decided: the client sends no
-# credential (there is no Authorization header), so what crosses in the clear
-# is the message bodies of a team synced with cipher `none`. Under --e2ee the
-# contents are sealed before they leave the machine.
+# What plaintext costs, stated where it is decided: the message bodies of a
+# team synced with cipher `none` cross in the clear. Under --e2ee the contents
+# are sealed before they leave the machine. An access token is not covered by
+# that, so _remote_resolve_token always applies the unsealed rule.
 # _remote_validate_endpoint <endpoint> [sealed]: with "sealed" (an age-v1
 # team: --e2ee, or a binding connected with age-v1) any http:// address is
 # accepted; malformed endpoints are refused either way. Decided before any
@@ -438,6 +441,77 @@ cmd_doctor() {
   fi
 }
 
+# --- server access token ----------------------------------------------
+#
+# A server started with auth tokens requires one on every route but health. It
+# is kept per team in its own 0600 file, never in config.json (which is shown
+# and copied), and never passed in argv. remote-sync.mjs reads the same file.
+_REMOTE_TOKEN=""
+
+_remote_token_file() { printf '%s/%s/token' "$CRED_ROOT" "$1"; }
+
+# _remote_resolve_token <team> <token_file_arg> <endpoint>: sets _REMOTE_TOKEN.
+# --token-file wins over AGMSG_REMOTE_TOKEN. The stored token is used only for
+# the endpoint the team is bound to, so it is never sent to another server.
+_remote_resolve_token() {
+  local team="$1" source="$2" endpoint="$3" cfg token="" stored
+  if [ -n "$source" ]; then
+    if [ "$source" = "-" ]; then
+      IFS= read -r token || true
+    else
+      [ -r "$source" ] || { echo "agmsg: cannot read the token file '$source'" >&2; return 1; }
+      IFS= read -r token < "$source" || true
+    fi
+    [ -n "$token" ] || { echo "agmsg: the token file is empty" >&2; return 1; }
+  elif [ -n "${AGMSG_REMOTE_TOKEN:-}" ]; then
+    token="$AGMSG_REMOTE_TOKEN"
+  else
+    stored="$(_remote_token_file "$team")"
+    cfg="$(_remote_team_config "$team")"
+    if [ -f "$stored" ] && [ "$(_remote_read_config_field "$cfg" '$.remote_binding.endpoint')" = "$endpoint" ]; then
+      IFS= read -r token < "$stored" || true
+    fi
+  fi
+  # The sync engine outlives this command and must not inherit it.
+  unset AGMSG_REMOTE_TOKEN
+  token="${token%$'\r'}"
+  if [ -n "$token" ]; then
+    local LC_ALL=C
+    case "$token" in
+      *[!A-Za-z0-9._~+/=-]*)
+        echo "agmsg: the token contains characters a bearer token cannot have" >&2; return 1 ;;
+    esac
+    # Sealing protects message bodies, not a token: the address rule for
+    # plaintext teams applies whenever one is sent.
+    if ! _remote_validate_endpoint "$endpoint" 2>/dev/null; then
+      echo "agmsg: refusing to send a token over plaintext http to that address; use https://" >&2
+      return 1
+    fi
+  fi
+  _REMOTE_TOKEN="$token"
+}
+
+# Stores _REMOTE_TOKEN for the team, or removes a stored one when there is none.
+_remote_save_token() {
+  local file dir tmp
+  file="$(_remote_token_file "$1")"
+  if [ -z "$_REMOTE_TOKEN" ]; then
+    rm -f "$file"
+    return 0
+  fi
+  dir="$(dirname "$file")"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  tmp="$(mktemp "$dir/.token.XXXXXX")"
+  printf '%s\n' "$_REMOTE_TOKEN" > "$tmp"
+  mv -f "$tmp" "$file"
+}
+
+_remote_auth_hint() {
+  [ "$1" = "401" ] || return 0
+  echo "agmsg: the server requires a valid access token; pass --token-file <path> or set AGMSG_REMOTE_TOKEN." >&2
+}
+
 # --- shared HTTP helpers (B1: never put secrets in curl's own argv/ps) ---
 
 # Same rule remote-sync.mjs's clientVersion() applies, so the two report the
@@ -595,6 +669,7 @@ _remote_http_post_json() {
   {
     printf 'url = "%s"\n' "$url"
     printf 'request = "POST"\n'
+    [ -z "$_REMOTE_TOKEN" ] || printf 'header = "Authorization: Bearer %s"\n' "$_REMOTE_TOKEN"
     printf 'header = "Content-Type: application/json"\n'
     printf 'header = "Agmsg-Protocol-Version: 1"\n'
     printf 'header = "Agmsg-Client-Version: %s"\n' "$(_remote_curl_quote "$(_remote_client_version)")"
@@ -650,8 +725,6 @@ _remote_http_post_json() {
 
 # _remote_http_get_json <url> <team_id> <out_body_file> -> prints http_code
 # The team-scoped read routes take their team from the Agmsg-Team-ID header.
-# Nothing else is sent, because there is nothing else to send: this protocol
-# carries no credential at all (see cmd_connect).
 _remote_http_get_json() {
   local url="$1" team_id="$2" out_file="$3" cfg curl_output curl_status=0 \
     curl_err work_dir
@@ -669,6 +742,7 @@ _remote_http_get_json() {
   {
     printf 'url = "%s"\n' "$url"
     printf 'request = "GET"\n'
+    [ -z "$_REMOTE_TOKEN" ] || printf 'header = "Authorization: Bearer %s"\n' "$_REMOTE_TOKEN"
     printf 'header = "Agmsg-Protocol-Version: 1"\n'
     printf 'header = "Agmsg-Client-Version: %s"\n' "$(_remote_curl_quote "$(_remote_client_version)")"
     printf 'header = "Agmsg-Team-ID: %s"\n' "$team_id"
@@ -977,6 +1051,7 @@ _remote_adopt_registration() {
   http_code="$(_remote_http_get_json "$endpoint/v1/capabilities" "$team_id" "$caps_file")"
   if [ "$http_code" != "200" ]; then
     echo "agmsg: '$(_remote_endpoint_display "$endpoint")' holds a registration for team '$team' but its capabilities could not be read (HTTP $http_code); cannot confirm the registration is this team's." >&2
+    _remote_auth_hint "$http_code"
     rm -f "$caps_file" "$members_file"; trap - EXIT INT TERM
     return 1
   fi
@@ -1316,7 +1391,7 @@ _remote_resolve_team_id() {
   # this function should not depend on how it is invoked for its own error
   # report to exist.
   status=0
-  out="$("$SCRIPT_DIR/remote-sync.sh" resolve-team \
+  out="$(AGMSG_REMOTE_TOKEN="$_REMOTE_TOKEN" "$SCRIPT_DIR/remote-sync.sh" resolve-team \
     --endpoint "$endpoint" --name "$name")" || status=$?
   if [ "$status" -ne 0 ]; then
     echo "agmsg: could not look up '$name'" >&2
@@ -1352,13 +1427,15 @@ _remote_resolve_team_id() {
 
 # The other half of connect: this machine takes a team it does not have.
 cmd_pull() {
-  local endpoint="" team_id="" team="" positional=() e2ee=0
+  local endpoint="" team_id="" team="" positional=() e2ee=0 token_file=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --endpoint) endpoint="${2:?--endpoint requires a value}"; shift 2 ;;
       --endpoint=*) endpoint="${1#--endpoint=}"; shift ;;
       --team-id) team_id="${2:?--team-id requires a value}"; shift 2 ;;
       --team-id=*) team_id="${1#--team-id=}"; shift ;;
+      --token-file) token_file="${2:?--token-file requires a value}"; shift 2 ;;
+      --token-file=*) token_file="${1#--token-file=}"; shift ;;
       --e2ee) e2ee=1; shift ;;
       *) positional+=("$1"); shift ;;
     esac
@@ -1378,6 +1455,7 @@ cmd_pull() {
   team="${positional[0]:-}"
   [ -n "$team" ] || { echo "agmsg: pull requires a local team name" >&2; exit 1; }
   agmsg_validate_team_name "$team" || exit 1
+  _remote_resolve_token "$team" "$token_file" "$endpoint" || exit 1
 
   # The name is normally enough. A team_id had to be carried between machines by
   # hand only because it stood in for authentication, and this server has none
@@ -1455,6 +1533,7 @@ cmd_pull() {
   local result pulled_id pulled_name imported pulled_sid pulled_protocol pulled_caps \
     pulled_age_v1 pulled_cipher binding_cipher
   result="$(AGMSG_SYNC_CONNECTION_DIR="$CONNECTION_ROOT" \
+    AGMSG_REMOTE_TOKEN="$_REMOTE_TOKEN" \
     AGMSG_SYNC_LOCAL_ROSTER_FILE="$cfg" \
     "$SCRIPT_DIR/remote-sync.sh" pull-bootstrap \
       --team "$team" --team-id "$team_id" --endpoint "$endpoint" \
@@ -1528,6 +1607,7 @@ cmd_pull() {
          coalesce(json_extract('$escaped', '\$.remote_binding.binding_revision'), 0) + 1));")
   agmsg_write_atomic "$cfg" "$updated"
   agmsg_lock_release
+  _remote_save_token "$team"
 
   # "Machine two runs the same three in reverse: it registers, pulls the team
   # down, and continues" (docs/design/remote-sync.md). Continuing IS the engine:
@@ -2606,12 +2686,14 @@ cmd_connect() {
   # the permission (docs/design/remote-sync.md). The team_id and every
   # member_id were minted locally at team creation; the server records what it
   # is sent and never originates a team.
-  local endpoint="" team="" e2ee=0 positional=()
+  local endpoint="" team="" e2ee=0 positional=() token_file=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --endpoint) endpoint="${2:?--endpoint requires a value}"; shift 2 ;;
       --endpoint=*) endpoint="${1#--endpoint=}"; shift ;;
       --e2ee) e2ee=1; shift ;;
+      --token-file) token_file="${2:?--token-file requires a value}"; shift 2 ;;
+      --token-file=*) token_file="${1#--token-file=}"; shift ;;
       *) positional+=("$1"); shift ;;
     esac
   done
@@ -2632,6 +2714,7 @@ cmd_connect() {
   local cfg team_id team_name key_id binding_cipher
   cfg="$(_remote_team_config "$team")"
   [ -f "$cfg" ] || { echo "agmsg: team '$team' is not a local team" >&2; exit 1; }
+  _remote_resolve_token "$team" "$token_file" "$endpoint" || exit 1
   team_id="$(_remote_read_config_field "$cfg" '$.team_id')"
   team_name="$(_remote_read_config_field "$cfg" '$.name')"
   case "$team_id" in
@@ -2738,11 +2821,14 @@ cmd_connect() {
       _remote_adopt_registration "$team" "$cfg" "$endpoint" "$team_id" "$binding_cipher" || exit 1
     elif [ "$http_code" != "200" ]; then
       echo "agmsg: connect failed — $(_remote_endpoint_display "$endpoint")/v1/connect returned HTTP $http_code" >&2
+      _remote_auth_hint "$http_code"
       exit 1
     else
       _remote_write_binding "$cfg" "$endpoint" "$binding_cipher" "$resp_file" || exit 1
     fi
   fi
+
+  _remote_save_token "$team"
 
   # Read back what was recorded, rather than what any one path parsed. Both
   # ways in write the binding through _remote_write_binding, so the config is
@@ -4128,6 +4214,12 @@ cmd_set_endpoint() {
   else
     _remote_validate_endpoint "$endpoint" || exit 1
   fi
+  # The token follows the team: set-endpoint moves the address of one server.
+  _remote_resolve_token "$team" "" "$old_endpoint" || exit 1
+  if [ -n "$_REMOTE_TOKEN" ] && ! _remote_validate_endpoint "$endpoint" 2>/dev/null; then
+    echo "agmsg: refusing to send a token over plaintext http to that address; use https://" >&2
+    exit 1
+  fi
   if [ "$old_endpoint" = "$endpoint" ]; then
     # The binding already names this address -- but the binding is only ONE of
     # the two places that pin it. A failure between the binding write below
@@ -4223,6 +4315,37 @@ cmd_set_endpoint() {
   fi
 }
 
+# Stores, rotates or removes the team's server access token.
+cmd_set_token() {
+  local team="" token_file="" clear=0 positional=() cfg endpoint
+  local usage="Usage: remote.sh set-token <team> (--token-file <path|-> | --clear)"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --token-file) token_file="${2:?--token-file requires a value}"; shift 2 ;;
+      --token-file=*) token_file="${1#--token-file=}"; shift ;;
+      --clear) clear=1; shift ;;
+      *) positional+=("$1"); shift ;;
+    esac
+  done
+  team="${positional[0]:-}"
+  [ -n "$team" ] || { echo "$usage" >&2; exit 1; }
+  agmsg_validate_team_name "$team" || exit 1
+  cfg="$(_remote_team_config "$team")"
+  endpoint="$(_remote_read_config_field "$cfg" '$.remote_binding.endpoint')"
+  case "$endpoint" in
+    ''|null) echo "agmsg: team '$team' has no remote binding; pass --token-file to connect or pull instead" >&2; exit 1 ;;
+  esac
+  if [ "$clear" -eq 1 ]; then
+    rm -f "$(_remote_token_file "$team")"
+    echo "Removed the access token for '$team'."
+    return 0
+  fi
+  [ -n "$token_file" ] || [ -n "${AGMSG_REMOTE_TOKEN:-}" ] || { echo "$usage" >&2; exit 1; }
+  _remote_resolve_token "$team" "$token_file" "$endpoint" || exit 1
+  _remote_save_token "$team"
+  echo "Stored the access token for '$team'. If sync stopped on HTTP 401, run: remote.sh sync restart $(agmsg_shq "$team")"
+}
+
 # The dispatcher runs only when this file is EXECUTED. Sourcing it defines the
 # functions and stops there, which is what makes the internal lock/trap wiring
 # testable at all: driven through the CLI, a wrapper's trap bookkeeping leaves
@@ -4238,10 +4361,11 @@ case "${1:-}" in
   reprocess) shift; cmd_reprocess "$@" ;;
   disconnect) shift; agmsg_require_python3 "remote disconnect" || exit 1; cmd_disconnect "$@" ;;
   set-endpoint) shift; agmsg_require_python3 "remote set-endpoint" || exit 1; cmd_set_endpoint "$@" ;;
+  set-token) shift; cmd_set_token "$@" ;;
   forget) shift; agmsg_require_python3 "remote forget" || exit 1; cmd_forget "$@" ;;
   doctor) shift; cmd_doctor "$@" ;;
   *)
-    echo "Usage: remote.sh <connect|pull|unlock|status|sync|reprocess|set-endpoint|disconnect|forget|doctor> ..." >&2
+    echo "Usage: remote.sh <connect|pull|unlock|status|sync|reprocess|set-endpoint|set-token|disconnect|forget|doctor> ..." >&2
     exit 1 ;;
 esac
 fi

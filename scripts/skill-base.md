@@ -250,6 +250,8 @@ If argument starts with "remote connect":
 3. Show the output to the user. Plain sync is the default; pass `--e2ee` only when the user explicitly requests end-to-end encryption. The choice is fixed by the first connect.
 4. End by showing this copy-paste command for the other machine, with the actual endpoint and team substituted: `bash ~/.agents/skills/__SKILL_NAME__/scripts/remote.sh pull --endpoint <actual-url> <actual-team>` (add `--e2ee` before the team when the team was connected with `--e2ee`)
 
+A server may require an access token. Never ask the user to paste one into the chat: ask for the path of a file holding it and add `--token-file <path>` to `connect` or `pull`, or have them export `AGMSG_REMOTE_TOKEN`. To rotate one: `remote.sh set-token <team> --token-file <path>`.
+
 If argument starts with "remote pull":
 1. When the user asks to join or bring in a team that already exists on a server, NEVER use `join.sh`, create a team, or create a same-named local team. Always use remote pull.
 2. Before pulling, check for a same-named local team. If one already exists without an active remote connection, stop and ask the user how to proceed; do not overwrite, merge, connect, or rename it on your own.

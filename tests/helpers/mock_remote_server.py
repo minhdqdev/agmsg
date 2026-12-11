@@ -29,6 +29,7 @@ CONNECT_TEAM_NAME = os.environ.get("MOCK_CONNECT_TEAM_NAME", "")
 # hermetic -- the alternative, pointing the client at a port nobody is listening
 # on, depends on a port being free, which no test owns.
 CONNECT_STATUS = os.environ.get("MOCK_CONNECT_STATUS", "")
+AUTH_TOKEN = os.environ.get("MOCK_AUTH_TOKEN", "")
 
 # What the server DECLARES this team uses, as distinct from CONNECT_CIPHERS
 # above, which is what it would accept. Empty means "no machine has declared
@@ -235,6 +236,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass  # keep test output quiet
 
+    def _refuse_unauthenticated(self):
+        """MOCK_AUTH_TOKEN requires that bearer token on every route but health."""
+        if not AUTH_TOKEN or self.path.startswith("/_test/") or self.path == "/v1/health":
+            return False
+        if self.headers.get("Authorization") == f"Bearer {AUTH_TOKEN}":
+            return False
+        self._send_json(401, {"protocol_version": 1, "error": {"code": "unauthenticated"}})
+        return True
+
     def _send_json(self, code, obj, protocol="1", oversized_header=False):
         self._send_raw(code, json.dumps(obj), protocol, oversized_header)
 
@@ -267,6 +277,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._strip_capability_prefix()
+        if self._refuse_unauthenticated():
+            return
         # Declared for the whole method: /_test/health-team assigns it, and
         # Python requires the declaration to precede the first mention anywhere
         # in the function — including the read in the /v1/health branch below.
@@ -601,6 +613,8 @@ class Handler(BaseHTTPRequestHandler):
         LAST_CLIENT_VERSION = self.headers.get("Agmsg-Client-Version")
         length = int(self.headers.get("Content-Length", 0))
         raw = self.rfile.read(length) if length else b""
+        if self._refuse_unauthenticated():
+            return
 
         # Before routing, on purpose. A capability endpoint is
         # `https://host/t/<token>`, so every request path arrives with that

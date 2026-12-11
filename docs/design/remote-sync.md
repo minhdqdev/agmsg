@@ -75,8 +75,11 @@ and continues.
 Reaching the server is the permission, the same way reaching the filesystem is
 the permission locally. It is your server, on your network.
 
-This is the minimum, chosen deliberately and not a placeholder we forgot to
-fill. Revisit it once the whole path works end to end.
+This is the default, chosen deliberately.
+
+A server exposed beyond a network you control can opt into a bearer token
+(`AGMSG_AUTH_TOKENS_FILE`, see `server/README.md`). It gates the whole server: it
+is not a per-team or per-device credential, and nothing below changes.
 
 **What this removes:** per-device credentials, pairing tokens, token purposes,
 the exchange→finalize two-call machine, provisional credentials, onboarding

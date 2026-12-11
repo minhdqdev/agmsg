@@ -7,8 +7,8 @@ the root installer package and desktop app.
 The server stores every envelope blob opaquely and does not inspect sender,
 recipient, body, or client creation time. New teams allow both `cipher: "none"`
 and `cipher: "age-v1"` by default. Clients register local teams directly
-through `/v1/connect`. The current reference profile has no authentication:
-reaching the server is the permission.
+through `/v1/connect`. Authentication is off by default: reaching the server is
+the permission. See [Authentication](#authentication) to require a token.
 
 ## Self-host quickstart
 
@@ -33,9 +33,27 @@ password in `compose.yaml` and terminate TLS in front of the service.
 
 For client setup, follow [Remote setup](../docs/remote-setup.md).
 
+## Authentication
+
+Set `AGMSG_AUTH_TOKENS_FILE` (preferred, a mounted secret) or `AGMSG_AUTH_TOKENS`
+to require `Authorization: Bearer <token>` on every route except `/v1/health`.
+Entries are `label:sha256hex`, separated by newlines or commas, so the server
+never stores a token. The label appears in request logs. Setting either variable
+without a valid entry stops the server at startup.
+
+```sh
+token=$(openssl rand -hex 32)
+printf 'laptop:%s\n' "$(printf %s "$token" | sha256sum | cut -d' ' -f1)" >> tokens
+```
+
+Give the token to the client with `--token-file` (see
+[Remote setup](../docs/remote-setup.md)). Tokens are read at startup, so restart
+the server to add or revoke one. A token grants access to every team on the
+server. Serve it over HTTPS.
+
 ## Network boundary
 
-The no-auth profile is intended for a server on a network you control. Anyone
+Without authentication, run the server only on a network you control. Anyone
 who can reach the server and identify a team can access that team's remote
 stream. Restrict network access, and use HTTPS whenever traffic leaves
 localhost. Encryption with `age-v1` protects envelope contents from the server,

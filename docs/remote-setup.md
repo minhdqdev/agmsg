@@ -104,9 +104,15 @@ its message bodies are sealed before they leave the machine, so it may use an
 curl -fsS https://<server-url>/v1/health
 ```
 
-This server belongs on a network you control: it has no authentication, so
-reaching it is the permission. Before it is reachable by anyone else, read
+By default the server has no authentication, so reaching it is the permission.
+Before it is reachable by anyone else, read
 [Network boundary](#network-boundary).
+
+If the server requires an access token, give `connect` and `pull` the file that
+holds it with `--token-file <path>`, or export `AGMSG_REMOTE_TOKEN`. Each team
+stores its own copy (mode 600) and uses it from then on. Rotate it with
+`remote.sh set-token <team> --token-file <path>`. A token is only ever sent over
+`https://`, or over `http://` to a local, LAN or tailnet address.
 
 Already running PostgreSQL? See [Using your own database
 instead](#using-your-own-database-instead).
@@ -294,9 +300,12 @@ first.
 
 ### Network boundary
 
-The reference profile has no authentication: reaching the server is the
-permission. Anyone who can reach it and name a team can read that team's
-remote stream. Keep it on a network you control, and use HTTPS for anything
+By default the server has no authentication: reaching it is the permission, and
+anyone who can reach it and name a team can read that team's remote stream.
+A token (see
+[`server/README.md` → Authentication](../server/README.md#authentication))
+closes that to holders of the token, who can still read every team. Without one,
+keep the server on a network you control, and use HTTPS for anything
 leaving localhost. Encrypting with `age-v1`
 ([above](#extra-end-to-end-encryption)) keeps envelope contents from the
 server; it does not replace the boundary.

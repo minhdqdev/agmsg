@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- server: optional bearer token authentication on every route except `/v1/health`, configured with `AGMSG_AUTH_TOKENS_FILE` or `AGMSG_AUTH_TOKENS` (`label:sha256hex`)
+- remote: `--token-file` / `AGMSG_REMOTE_TOKEN` on `connect` and `pull`, and `remote.sh set-token` to rotate or remove the stored token
+
 ## [1.9.5] - 2026-12-02
 
 ### Fixed

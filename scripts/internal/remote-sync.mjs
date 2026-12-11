@@ -1773,29 +1773,57 @@ export function requestIdentity(url, init = {}) {
   });
 }
 
+const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
+// Set only by the commands that run before a binding exists (resolve-team,
+// pull-bootstrap). Everything else reads the team's token file on each request,
+// so a rotated token takes effect without a restart.
+let preBindingToken = null;
+
+function takePreBindingToken() {
+  preBindingToken = process.env.AGMSG_REMOTE_TOKEN || null;
+  delete process.env.AGMSG_REMOTE_TOKEN;
+}
+
+async function storedToken(team) {
+  const connectionRoot = process.env.AGMSG_SYNC_CONNECTION_DIR ?? process.env.SKILL_DIR;
+  if (!connectionRoot || !team) return null;
+  try {
+    const text = await readFile(
+      join(connectionRoot, "run", "remote-credentials", requireName(team, "team"), "token"), "utf8");
+    return text.split(/\r?\n/, 1)[0] || null;
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export async function authorizationHeaders(serverUrl, team) {
+  const token = preBindingToken ?? await storedToken(team);
+  if (!token) return {};
+  if (!TOKEN.test(token)) throw new Error("the stored access token is not a valid bearer token");
+  if (!validateEndpoint(serverUrl).ok) {
+    throw new Error("refusing to send an access token over plaintext http to this address");
+  }
+  return { Authorization: `Bearer ${token}` };
+}
+
 export async function request(config, path, init = {}) {
-  // The data plane no longer authenticates per request — reaching the server is
-  // the permission (docs/design/remote-sync.md and the server's scopedTeamId).
-  // So request() carries no credential; it is now the same as requestPublic,
-  // kept as the name the pre-pull data-plane callers use.
-  return send(config, path, init, {});
+  return send(config, path, init);
 }
 
-// The pull routes carry no credential, for the reason /v1/connect has none:
-// reaching the server is the permission. Everything after the header -- the
-// protocol check, the binding validation, the retryable classification -- is
-// the same, so it is shared rather than written twice.
+// The pull routes run before a binding exists. They are otherwise the same
+// request, so the implementation is shared.
 export async function requestPublic(config, path, init = {}) {
-  return send(config, path, init, {});
+  return send(config, path, init);
 }
 
-async function send(config, path, init, authHeaders) {
+async function send(config, path, init) {
   const headers = {
     ...init.headers,
     "Agmsg-Protocol-Version": PROTOCOL,
     "Agmsg-Client-Version": clientVersion(),
     "Agmsg-Team-ID": config.remote_team_id,
-    ...authHeaders,
+    ...await authorizationHeaders(config.server_url, config.local_team),
   };
   const url = endpoint(config.server_url, path);
   let response;
@@ -4866,10 +4894,12 @@ export async function resolveTeam(args) {
 }
 
 async function publicGet(serverUrl, path) {
+  const authorization = await authorizationHeaders(serverUrl, null);
   let response;
   try {
     response = await requestIdentity(endpoint(serverUrl, path), {
-      headers: { "Agmsg-Protocol-Version": PROTOCOL, "Agmsg-Client-Version": clientVersion() },
+      headers: { "Agmsg-Protocol-Version": PROTOCOL, "Agmsg-Client-Version": clientVersion(),
+        ...authorization },
       signal: AbortSignal.timeout(15_000),
     });
   } catch (error) {
@@ -5112,6 +5142,7 @@ async function main() {
   if (command === "export-age-handoff") { await exportAgeHandoff(args); return; }
   if (command === "verify-age-handoff") { await verifyAgeHandoff(args); return; }
   // Before any local team exists, so neither can go through loadConfig.
+  if (command === "resolve-team" || command === "pull-bootstrap") takePreBindingToken();
   if (command === "resolve-team") { await resolveTeam(args); return; }
   if (command === "pull-bootstrap") { await pullBootstrap(args); return; }
   // Before loadConfig: mid-change, the stored config's server_url still names
