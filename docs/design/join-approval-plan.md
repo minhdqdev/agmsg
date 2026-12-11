@@ -1,5 +1,5 @@
 ---
-updated_at: 2026-12-11T23:00:00+07:00
+updated_at: 2026-12-12T00:03:09+07:00
 ---
 
 # Plan: join a team with the host's approval
@@ -10,7 +10,7 @@ Someone asks to join a team, the host approves or refuses, and an approved machi
 
 ## Recommendation
 
-Use upstream's `accounts` profile instead of building our own. It is in `v1.10.0-rc.20` (MIT), which is a release candidate, not a final release. Steps 1 and 2 are done, see the trial results below.
+Use upstream's `accounts` profile instead of building our own. It is in `v1.10.0-rc.20` (MIT), which is a release candidate, not a final release. Steps 1 to 6 are done and deployed to `agmsg.minhdq.dev`. Connecting real machines is left to the owner.
 
 | Wanted | In 1.10.0-rc.20 |
 | --- | --- |
