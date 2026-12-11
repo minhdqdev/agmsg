@@ -24,6 +24,7 @@ services:
       - PORT=8787
       - AGMSG_RETENTION_MAX_LIVE_MESSAGES
       - AGMSG_REQUIRE_E2EE
+      - AGMSG_TRUST_PROXY
     ports:
       - "8787:8787"
 

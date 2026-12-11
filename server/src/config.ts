@@ -28,6 +28,8 @@ const environmentSchema = z.object({
   AGMSG_LIMIT_DEVICES: positiveCount("device limit").optional(),
   AGMSG_LIMIT_TEAMS: positiveCount("team limit").optional(),
   AGMSG_REQUIRE_E2EE: z.enum(["", "0", "1", "false", "true"]).optional(),
+  // Comma-separated addresses or CIDRs of the reverse proxies in front.
+  AGMSG_TRUST_PROXY: z.string().optional(),
   AGMSG_ESCROW_BACKEND: z.enum(ESCROW_BACKENDS).default("none"),
   AGMSG_ESCROW_KEYFILE: z.string().min(1).optional(),
 });
@@ -50,6 +52,7 @@ export type Config = {
   logLevel: z.infer<typeof environmentSchema>["LOG_LEVEL"];
   retentionMaxLiveMessages: bigint | null;
   requireE2ee: boolean;
+  trustProxy: string | null;
   escrowBackend: EscrowBackendName;
   escrowKeyfile: string | null;
   // null = unlimited.
@@ -117,6 +120,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
       ? null
       : BigInt(parsed.AGMSG_RETENTION_MAX_LIVE_MESSAGES),
     requireE2ee: parsed.AGMSG_REQUIRE_E2EE === "1" || parsed.AGMSG_REQUIRE_E2EE === "true",
+    trustProxy: parsed.AGMSG_TRUST_PROXY || null,
     escrowBackend: parsed.AGMSG_ESCROW_BACKEND,
     escrowKeyfile: parsed.AGMSG_ESCROW_KEYFILE ?? null,
     limits: {

@@ -101,6 +101,8 @@ export function createApp(
   options: AppOptions = {},
 ): FastifyInstance {
   const app = Fastify({
+    // Without this every caller behind a proxy shares one per-address rate limit.
+    trustProxy: config.trustProxy ?? false,
     logger: config.logLevel === "silent" ? false : {
       level: config.logLevel,
       ...(options.logStream ? { stream: options.logStream } : {}),

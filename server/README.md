@@ -37,6 +37,19 @@ For client setup, follow [Remote setup](../docs/remote-setup.md).
 
 Set `AGMSG_REQUIRE_E2EE=1` to refuse plaintext: `/v1/connect` accepts only `cipher_profile: "age-v1"`, new teams allow only that cipher, and `/v1/messages` rejects `cipher: "none"` envelopes, including for teams registered earlier.
 
+## Behind a reverse proxy
+
+Set `AGMSG_TRUST_PROXY` to the addresses or CIDRs of your proxies, comma separated, so rate limits and logs use the caller's address from `X-Forwarded-For`. Unset, every caller behind a proxy shares one limit. Never list an address that clients can connect from.
+
+## Listing and removing devices
+
+In the `accounts` profile, run these where the server runs, with `DATABASE_URL` set:
+
+```sh
+node dist/src/owner-cli.js list
+node dist/src/owner-cli.js remove <device-id>
+```
+
 ## Network boundary
 
 The no-auth profile is intended for a server on a network you control. Anyone
