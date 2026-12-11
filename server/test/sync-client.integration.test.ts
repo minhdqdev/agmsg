@@ -104,10 +104,10 @@ storage_init "$2" >/dev/null`;
           agents: Object.fromEntries(members.map((m) => [m.name, { member_id: m.member_id }])),
           created_at: new Date().toISOString(),
         }));
-        await execFileAsync("bash", [remoteSh, "connect", "--endpoint", serverUrl, boundTeam],
+        await execFileAsync("bash", [remoteSh, "connect", "--no-e2ee", "--endpoint", serverUrl, boundTeam],
           { cwd: repositoryRoot, env });
       } else {
-        await execFileAsync("bash", [remoteSh, "pull", "--endpoint", serverUrl,
+        await execFileAsync("bash", [remoteSh, "pull", "--no-e2ee", "--endpoint", serverUrl,
           "--team-id", boundTeamId, boundTeam], { cwd: repositoryRoot, env });
       }
       // #1050: both connect and pull leave a background sync engine running

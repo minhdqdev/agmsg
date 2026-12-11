@@ -266,7 +266,7 @@ run_join() {
   local rc=0 pull_started
   pull_started="$(now_iso)"
   set +e
-  bash "$SKILL/scripts/remote.sh" pull --endpoint "$ENDPOINT" "$team" \
+  bash "$SKILL/scripts/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" "$team" \
     2>&1 1> "$WORK/pull.out" | python3 "$HERE/report.py" ts > "$WORK/pull.stderr.ts"
   rc=${PIPESTATUS[0]}
   set -e
@@ -349,7 +349,7 @@ run_push() {
   # cycles are the push: prepare -> POST -> reconcile, then the pull side
   # brings every pushed message straight back (the echo-back #908 observed).
   mark connect
-  run_command connect bash "$SKILL/scripts/remote.sh" connect --endpoint "$ENDPOINT" "$team"
+  run_command connect bash "$SKILL/scripts/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" "$team"
   mark engine
   local t0 elapsed=0 drained=0
   t0="$(epoch)"
@@ -464,7 +464,7 @@ run_unlock() {
   local rc=0 pull_started
   pull_started="$(now_iso)"
   set +e
-  bash "$SKILL/scripts/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$team_id" "$team" \
+  bash "$SKILL/scripts/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$team_id" "$team" \
     2>&1 1> "$WORK/pull.out" | python3 "$HERE/report.py" ts > "$WORK/pull.stderr.ts"
   rc=${PIPESTATUS[0]}
   set -e

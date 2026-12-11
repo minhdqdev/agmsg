@@ -4,8 +4,8 @@
 
 This walkthrough connects an existing team on machine A to the reference
 server, then pulls it into a normal agmsg install on machine B. Your local
-agents handle the client commands. This setup uses plaintext sync.
-For encrypted sync, read
+agents handle the client commands. Sync is end-to-end encrypted by default, so
+you also carry a key bundle from A to B; see
 [Extra: end-to-end encryption](#extra-end-to-end-encryption).
 
 ## What you are about to do
@@ -36,12 +36,13 @@ flowchart LR
   A -.->|"handoff bundle: by hand, never through the server"| B
 ```
 
-The dotted line is only for the encrypted path, and it is dotted for a reason:
+The dotted line is only for the encrypted path (the default), and it is dotted for a reason:
 the key bundle is carried between the machines by you. If it went through the
 server, the server could read the messages.
 
 ## Requirements
 
+- `age` and `age-keygen` on both machines, unless you pass `--no-e2ee`
 - Docker with Compose — or PostgreSQL 17, if you bring your own database.
   If you use the Compose path, confirm it before starting:
   `docker compose version` should print a version, not an error. On the
@@ -97,8 +98,7 @@ Only when the second machine reaches the server over a network you do not
 control does it need a public HTTPS URL. An encrypted team (see
 [Extra: end-to-end encryption](#extra-end-to-end-encryption)) is the exception:
 its message bodies are sealed before they leave the machine, so it may use an
-`http://` address on the internet too, with `--e2ee` on both `connect` and
-`pull`. Otherwise, check the HTTPS URL from there too:
+`http://` address on the internet too. Otherwise, check the HTTPS URL from there too:
 
 ```sh
 curl -fsS https://<server-url>/v1/health
@@ -142,7 +142,7 @@ sync state and keys for the old server also stay on disk, so reconnecting to
 the full endpoint stored in the config restores the old binding and picks
 that state back up.
 
-**If you connected with `--e2ee`, export the handoff bundle now**, while you are
+**Unless you connected with `--no-e2ee`, export the handoff bundle now**, while you are
 still on the machine that holds the key:
 
 ```sh
@@ -221,13 +221,13 @@ The history should contain:
 
 ## Extra: end-to-end encryption
 
-The remote team's encryption choice is fixed by its first connect and cannot
-be changed later. If you need an encrypted team, connect it with `--e2ee`:
+`connect` and `pull` encrypt by default. `--no-e2ee` syncs in plaintext. The
+remote team's choice is fixed by its first connect and cannot be changed later:
+a team already connected in plaintext stays that way.
 
 ```sh
 bash ~/.agents/skills/agmsg/scripts/remote.sh connect \
   --endpoint https://<server-url> \
-  --e2ee \
   <team>
 ```
 
@@ -243,15 +243,12 @@ Transfer that bundle to machine B through a separate trusted channel. The
 message server never distributes key material. Compare the displayed snapshot
 digest over a separate live channel.
 
-On machine B, pull with `--e2ee` as well when the server's address is an
-internet `http://` one: a team being pulled has no binding yet, so the flag is
-what says it is encrypted. The pull stops before fetching any message if the
-server declares the team unencrypted.
+On machine B, pull the same way. The pull stops before fetching any message if
+the server declares the team unencrypted; use `--no-e2ee` for such a team.
 
 ```sh
 bash ~/.agents/skills/agmsg/scripts/remote.sh pull \
-  --endpoint http://<server-url> \
-  --e2ee \
+  --endpoint https://<server-url> \
   <team>
 ```
 

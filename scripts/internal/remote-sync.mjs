@@ -637,7 +637,7 @@ const GENERAL_HTTP_REFUSAL =
   "bodies of a team synced without encryption cross the network in the " +
   "clear. Either use https://, or give the LAN IP of the server (or its " +
   "tailnet IP) instead of a name (http://192.168.1.10:8787), or use an " +
-  "encrypted team (connect or pull with --e2ee), whose contents are sealed " +
+  "encrypted team (the default; drop --no-e2ee), whose contents are sealed " +
   "before they leave this machine.";
 
 // A Tailscale MagicDNS name: one or more DNS labels, then ".ts.net". It
@@ -4769,10 +4769,10 @@ export async function pullBootstrap(args, dependencies = {}) {
   if (requiredCipher !== undefined) {
     if (requiredCipher !== "age-v1") throw new Error("require-cipher must be age-v1");
     if (teamSnapshot.cipher_profile !== "age-v1") {
-      throw new Error("pull --e2ee: the server declares team " +
+      throw new Error("pull: the server declares team " +
         `'${team}' as not encrypted ` +
         `(cipher profile ${JSON.stringify(teamSnapshot.cipher_profile ?? null)}); ` +
-        "nothing was fetched. Pull it without --e2ee from an https:// or " +
+        "nothing was fetched. Pull it with --no-e2ee from an https:// or " +
         "local, LAN or tailnet address.");
     }
   }

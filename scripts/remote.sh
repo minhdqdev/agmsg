@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Usage:
-#   remote.sh connect --endpoint <url> [--e2ee] [--token-file <path>] <team>
-#   remote.sh pull --endpoint <url> [--e2ee] [--token-file <path>] [--team-id <uuid>] <team>
+#   remote.sh connect --endpoint <url> [--e2ee|--no-e2ee] [--token-file <path>] <team>
+#   remote.sh pull --endpoint <url> [--e2ee|--no-e2ee] [--token-file <path>] [--team-id <uuid>] <team>
 #   remote.sh unlock <team> --bundle <file> --confirm-digest <sha256>
 #   remote.sh unlock <team> --snapshot <file> (--identity <file>|--identity-stdin)
 #     [--confirm-digest <sha256>]
@@ -36,6 +36,7 @@ set -euo pipefail
 # local team directly; reaching the server is the permission. `pull` clones a
 # remote team into an empty local team. An encrypted pull remains locked until
 # `unlock` confirms the handed authority and starts the background sync engine.
+# Both encrypt by default; --no-e2ee opts out. --e2ee is accepted and implied.
 
 # `${BASH_SOURCE[0]}` rather than `$0`, so this resolves the same whether the
 # file is executed or sourced. Sourcing is what lets a test call the internal
@@ -393,7 +394,7 @@ cmd_doctor() {
     echo "  [ ] usable SHA-256 tool  (optional)"
     echo
     echo "End-to-end encryption needs one of 'shasum', 'sha256sum' or 'openssl' for key"
-    echo "fingerprints and the age-v1 checkpoint. Remote sync without --e2ee does not use it:"
+    echo "fingerprints and the age-v1 checkpoint. Remote sync with --no-e2ee does not use it:"
     echo "  macOS (Homebrew):      brew install openssl"
     echo "  Debian/Ubuntu:         sudo apt install coreutils"
     echo "  Windows (Git Bash):    ships with Git for Windows; reinstall it if 'sha256sum' is missing"
@@ -489,6 +490,32 @@ _remote_resolve_token() {
     fi
   fi
   _REMOTE_TOKEN="$token"
+}
+
+# _remote_resolve_e2ee <team> <flag>: prints 1 (age-v1) or 0 (plaintext).
+# Encryption is the default for a new binding. A team already bound keeps what
+# it was bound with, because the server fixed that on the first connect.
+_remote_resolve_e2ee() {
+  local cfg bound
+  if [ -n "$2" ]; then
+    echo "$2"
+    return
+  fi
+  cfg="$(_remote_team_config "$1")"
+  bound="$(_remote_read_config_field "$cfg" '$.remote_binding.endpoint')"
+  case "$bound" in ''|null) echo 1; return ;; esac
+  if [ "$(_remote_read_config_field "$cfg" '$.remote_binding.cipher_profile')" = age-v1 ]; then
+    echo 1
+  else
+    echo "agmsg: team '$1' was bound without encryption; keeping that. Pass --e2ee to encrypt." >&2
+    echo 0
+  fi
+}
+
+_remote_require_age() {
+  command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1 && return 0
+  echo "agmsg: end-to-end encryption is on by default and needs 'age' and 'age-keygen' on PATH. Install age, or pass --no-e2ee to sync in plaintext." >&2
+  return 1
 }
 
 # Stores _REMOTE_TOKEN for the team, or removes a stored one when there is none.
@@ -1173,8 +1200,8 @@ _remote_adopt_registration() {
       # shell this gets pasted into.
       local recovery
       case "$declared_cipher" in
-        age-v1) recovery="re-run the same connect for $(agmsg_shq "$team") with --e2ee added" ;;
-        none)   recovery="re-run the same connect for $(agmsg_shq "$team") without --e2ee" ;;
+        age-v1) recovery="re-run the same connect for $(agmsg_shq "$team") with --e2ee" ;;
+        none)   recovery="re-run the same connect for $(agmsg_shq "$team") with --no-e2ee" ;;
         *)      recovery="" ;;
       esac
       if [ -n "$recovery" ]; then
@@ -1319,7 +1346,7 @@ _remote_write_pulled_team() {
           echo "  keep your local '$team' and take the server's team under a free name:"
           # ${e2ee}: cmd_pull's own flag (this runs inside it), carried so the
           # suggested pull passes the same address rule this one did.
-          echo "    bash $(agmsg_shq "$SKILL_DIR/scripts/remote.sh") pull --endpoint $(agmsg_shq "$endpoint")$([ "${e2ee:-0}" -eq 1 ] && printf ' --e2ee') --team-id $(agmsg_shq "$team_id") <a-free-local-name>"
+          echo "    bash $(agmsg_shq "$SKILL_DIR/scripts/remote.sh") pull --endpoint $(agmsg_shq "$endpoint")$([ "${e2ee:-1}" -eq 0 ] && printf ' --no-e2ee') --team-id $(agmsg_shq "$team_id") <a-free-local-name>"
           # The second route frees THIS name, and only one of the two states can
           # take it. rename-team.sh is local only: it never reads or writes
           # `remote_binding` and never tells the server, so renaming a team that
@@ -1427,7 +1454,7 @@ _remote_resolve_team_id() {
 
 # The other half of connect: this machine takes a team it does not have.
 cmd_pull() {
-  local endpoint="" team_id="" team="" positional=() e2ee=0 token_file=""
+  local endpoint="" team_id="" team="" positional=() e2ee="" token_file=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --endpoint) endpoint="${2:?--endpoint requires a value}"; shift 2 ;;
@@ -1436,25 +1463,28 @@ cmd_pull() {
       --team-id=*) team_id="${1#--team-id=}"; shift ;;
       --token-file) token_file="${2:?--token-file requires a value}"; shift 2 ;;
       --token-file=*) token_file="${1#--token-file=}"; shift ;;
-      --e2ee) e2ee=1; shift ;;
+      --e2ee) [ "$e2ee" != 0 ] || { echo "agmsg: --e2ee and --no-e2ee conflict" >&2; exit 1; }; e2ee=1; shift ;;
+      --no-e2ee) [ "$e2ee" != 1 ] || { echo "agmsg: --e2ee and --no-e2ee conflict" >&2; exit 1; }; e2ee=0; shift ;;
       *) positional+=("$1"); shift ;;
     esac
   done
-  : "${endpoint:?Usage: remote.sh pull --endpoint <url> [--e2ee] [--team-id <uuid>] <team>}"
+  : "${endpoint:?Usage: remote.sh pull --endpoint <url> [--e2ee|--no-e2ee] [--team-id <uuid>] <team>}"
+  team="${positional[0]:-}"
+  [ -n "$team" ] || { echo "agmsg: pull requires a local team name" >&2; exit 1; }
+  agmsg_validate_team_name "$team" || exit 1
+  e2ee="$(_remote_resolve_e2ee "$team" "$e2ee")"
+  [ "$e2ee" -eq 0 ] || _remote_require_age || exit 1
   # A team being pulled has no local binding yet, so whether it is encrypted is
-  # not known here before a request. --e2ee says so: the address rule is then
-  # lifted the same as for connect --e2ee, and the pull refuses a team the
-  # server declares plaintext right after its first answer, before any message
-  # is fetched. Without --e2ee the rule applies before any request.
+  # not known here before a request. The default says it is: the address rule is
+  # then lifted the same as for connect, and the pull refuses a team the server
+  # declares plaintext right after its first answer, before any message is
+  # fetched. With --no-e2ee the rule applies before any request.
   if [ "$e2ee" -eq 1 ]; then
     _remote_validate_endpoint "$endpoint" sealed || exit 1
   else
     _remote_validate_endpoint "$endpoint" || exit 1
   fi
   endpoint="${endpoint%/}"
-  team="${positional[0]:-}"
-  [ -n "$team" ] || { echo "agmsg: pull requires a local team name" >&2; exit 1; }
-  agmsg_validate_team_name "$team" || exit 1
   _remote_resolve_token "$team" "$token_file" "$endpoint" || exit 1
 
   # The name is normally enough. A team_id had to be carried between machines by
@@ -2686,18 +2716,22 @@ cmd_connect() {
   # the permission (docs/design/remote-sync.md). The team_id and every
   # member_id were minted locally at team creation; the server records what it
   # is sent and never originates a team.
-  local endpoint="" team="" e2ee=0 positional=() token_file=""
+  local endpoint="" team="" e2ee="" positional=() token_file=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --endpoint) endpoint="${2:?--endpoint requires a value}"; shift 2 ;;
       --endpoint=*) endpoint="${1#--endpoint=}"; shift ;;
-      --e2ee) e2ee=1; shift ;;
+      --e2ee) [ "$e2ee" != 0 ] || { echo "agmsg: --e2ee and --no-e2ee conflict" >&2; exit 1; }; e2ee=1; shift ;;
+      --no-e2ee) [ "$e2ee" != 1 ] || { echo "agmsg: --e2ee and --no-e2ee conflict" >&2; exit 1; }; e2ee=0; shift ;;
       --token-file) token_file="${2:?--token-file requires a value}"; shift 2 ;;
       --token-file=*) token_file="${1#--token-file=}"; shift ;;
       *) positional+=("$1"); shift ;;
     esac
   done
-  : "${endpoint:?Usage: remote.sh connect --endpoint <url> [--e2ee] <team>}"
+  : "${endpoint:?Usage: remote.sh connect --endpoint <url> [--e2ee|--no-e2ee] <team>}"
+  team="${positional[0]:-}"
+  [ -z "$team" ] || e2ee="$(_remote_resolve_e2ee "$team" "$e2ee")"
+  [ -n "$e2ee" ] || e2ee=1
   # The plaintext-address rule protects message bodies that would otherwise
   # cross the network unencrypted. Under --e2ee those bodies are sealed before
   # they leave this machine, so any http:// address is accepted (#1019); only
@@ -2708,12 +2742,12 @@ cmd_connect() {
     _remote_validate_endpoint "$endpoint" || exit 1
   fi
   endpoint="${endpoint%/}"
-  team="${positional[0]:-}"
-  [ -n "$team" ] || { echo "agmsg: connect requires a team: remote.sh connect --endpoint <url> [--e2ee] <team>" >&2; exit 1; }
+  [ -n "$team" ] || { echo "agmsg: connect requires a team: remote.sh connect --endpoint <url> [--e2ee|--no-e2ee] <team>" >&2; exit 1; }
 
   local cfg team_id team_name key_id binding_cipher
   cfg="$(_remote_team_config "$team")"
   [ -f "$cfg" ] || { echo "agmsg: team '$team' is not a local team" >&2; exit 1; }
+  [ "$e2ee" -eq 0 ] || _remote_require_age || exit 1
   _remote_resolve_token "$team" "$token_file" "$endpoint" || exit 1
   team_id="$(_remote_read_config_field "$cfg" '$.team_id')"
   team_name="$(_remote_read_config_field "$cfg" '$.name')"
@@ -2741,7 +2775,7 @@ cmd_connect() {
     bash "$SCRIPT_DIR/key.sh" generate "$team" || exit 1
     key_id="$(_remote_read_config_field "$cfg" '$.remote_key.current.key_id')"
   elif [ "$e2ee" -eq 0 ] && [ -n "$key_id" ] && [ "$key_id" != "null" ]; then
-    echo "Note: this team has a key, but plain sync was selected. The key will not be used; pass --e2ee to seal remote messages." >&2
+    echo "Note: this team has a key, but plain sync was selected. The key will not be used; drop --no-e2ee to seal remote messages." >&2
   fi
   if [ "$e2ee" -eq 1 ]; then
     binding_cipher="age-v1"
@@ -2822,6 +2856,9 @@ cmd_connect() {
     elif [ "$http_code" != "200" ]; then
       echo "agmsg: connect failed — $(_remote_endpoint_display "$endpoint")/v1/connect returned HTTP $http_code" >&2
       _remote_auth_hint "$http_code"
+      if [ "$http_code" = "403" ] && [ "$e2ee" -eq 0 ]; then
+        echo "agmsg: this server may require encryption; connect without --no-e2ee." >&2
+      fi
       exit 1
     else
       _remote_write_binding "$cfg" "$endpoint" "$binding_cipher" "$resp_file" || exit 1

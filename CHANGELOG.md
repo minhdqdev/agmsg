@@ -6,7 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** `remote connect` and `pull` encrypt with age-v1 by default and need `age` installed; `--no-e2ee` opts out. Teams already bound in plaintext stay plaintext
+
 ### Added
+- server: `AGMSG_REQUIRE_E2EE=1` refuses plaintext teams and messages
 - server: optional bearer token authentication on every route except `/v1/health`, configured with `AGMSG_AUTH_TOKENS_FILE` or `AGMSG_AUTH_TOKENS` (`label:sha256hex`)
 - remote: `--token-file` / `AGMSG_REMOTE_TOKEN` on `connect` and `pull`, and `remote.sh set-token` to rotate or remove the stored token
 

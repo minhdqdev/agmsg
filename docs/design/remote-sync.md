@@ -89,9 +89,9 @@ been written durably before committing. With no secret, its reason is gone.
 
 ## No required keys
 
-`cipher: "none"` is the base, as the envelope spec already says. E2EE remains
-available — the `age-v1` profile stays — but distributing keys is the
-operator's own problem.
+`cipher: "none"` is the base, as the envelope spec already says. The client
+nevertheless connects new teams with the `age-v1` profile by default
+(`--no-e2ee` opts out), and distributing keys is the operator's own problem.
 
 **Encryption protects you from whoever runs the server.** Self-hosting on your
 own machine, that is you. It is the reason the hosted service exists, not a

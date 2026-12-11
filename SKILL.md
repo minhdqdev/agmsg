@@ -356,18 +356,18 @@ If argument starts with "plugin" (e.g. "plugin list", "plugin install owner/repo
 5. Plugins here are agmsg drivers installed from a GitHub repository. They are unrelated to the Claude Code plugin that can distribute agmsg itself.
 
 If argument starts with "remote connect":
-1. Parse the required `--endpoint <url>` and `<team>`, plus optional `--e2ee`.
-2. Run: `bash ~/.agents/skills/agmsg/scripts/remote.sh connect --endpoint <url> [--e2ee] <team>`
-3. Show the output to the user. Plain sync is the default; pass `--e2ee` only when the user explicitly requests end-to-end encryption. The choice is fixed by the first connect.
-4. End by showing this copy-paste command for the other machine, with the actual endpoint and team substituted: `bash ~/.agents/skills/agmsg/scripts/remote.sh pull --endpoint <actual-url> <actual-team>` (add `--e2ee` before the team when the team was connected with `--e2ee`)
+1. Parse the required `--endpoint <url>` and `<team>`, plus optional `--no-e2ee`.
+2. Run: `bash ~/.agents/skills/agmsg/scripts/remote.sh connect --endpoint <url> [--no-e2ee] <team>`
+3. Show the output to the user. Sync is end-to-end encrypted by default; pass `--no-e2ee` only when the user explicitly requests plaintext. The choice is fixed by the first connect.
+4. End by showing this copy-paste command for the other machine, with the actual endpoint and team substituted: `bash ~/.agents/skills/agmsg/scripts/remote.sh pull --endpoint <actual-url> <actual-team>` (add `--no-e2ee` before the team when the team was connected with `--no-e2ee`)
 
 A server may require an access token. Never ask the user to paste one into the chat: ask for the path of a file holding it and add `--token-file <path>` to `connect` or `pull`, or have them export `AGMSG_REMOTE_TOKEN`. To rotate one: `remote.sh set-token <team> --token-file <path>`.
 
 If argument starts with "remote pull":
 1. When the user asks to join or bring in a team that already exists on a server, NEVER use `join.sh`, create a team, or create a same-named local team. Always use remote pull.
 2. Before pulling, check for a same-named local team. If one already exists without an active remote connection, stop and ask the user how to proceed; do not overwrite, merge, connect, or rename it on your own.
-3. Parse the required `--endpoint <url>` and `<team>`, plus optional `--e2ee` (the team is encrypted; needed to pull from an internet `http://` address) and `--team-id <uuid>`.
-4. Run: `bash ~/.agents/skills/agmsg/scripts/remote.sh pull --endpoint <url> [--e2ee] [--team-id <uuid>] <team>`
+3. Parse the required `--endpoint <url>` and `<team>`, plus optional `--no-e2ee` (only for a team connected in plaintext) and `--team-id <uuid>`.
+4. Run: `bash ~/.agents/skills/agmsg/scripts/remote.sh pull --endpoint <url> [--no-e2ee] [--team-id <uuid>] <team>`
 5. Show the output to the user.
 
 Machine B needs its own install, not just its own environment variables.

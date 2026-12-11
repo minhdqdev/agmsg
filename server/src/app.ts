@@ -248,7 +248,7 @@ async function dataPlaneRoutes(
       config.retentionMaxLiveMessages, (notice) => {
         app.log.info({ event: "retention.applied", ...notice },
           "automatic live-message retention applied");
-      });
+      }, config.requireE2ee);
   });
 
   app.post("/v1/read-state/sync", { ...authenticated, bodyLimit: MAX_REQUEST_BYTES }, async (request, reply) => {
@@ -267,7 +267,7 @@ async function dataPlaneRoutes(
     emptyQuerySchema.parse(request.query);
     const body = connectSchema.parse(request.body);
     reply.header("Cache-Control", "no-store");
-    return connectTeam(pool, body);
+    return connectTeam(pool, body, config.requireE2ee);
   });
 
   // The other half of connect: a second machine takes a team it does not have.

@@ -130,6 +130,7 @@ export async function postMessages(
   messages: MessageInput[],
   retentionMaxLiveMessages: bigint | null = null,
   retentionObserver?: (notice: RetentionNotice) => void,
+  requireE2ee = false,
 ): Promise<Record<string, unknown>> {
   let retentionNotice: RetentionNotice | undefined;
   const response = await inTransaction(pool, async (client) => {
@@ -219,9 +220,13 @@ export async function postMessages(
           binding,
         );
       }
+      // The server-wide rule also covers teams registered before it was set.
+      const writeAllowed = requireE2ee
+        ? team.write_allowed_ciphers.filter((cipher) => cipher !== "none")
+        : team.write_allowed_ciphers;
       if (
         !team.accepted_envelope_versions.includes(envelope.v) ||
-        !team.write_allowed_ciphers.includes(envelope.cipher)
+        !writeAllowed.includes(envelope.cipher)
       ) {
         throw new ProtocolError(
           403,
@@ -231,7 +236,7 @@ export async function postMessages(
             id,
             v: envelope.v,
             cipher: envelope.cipher,
-            write_allowed_ciphers: team.write_allowed_ciphers,
+            write_allowed_ciphers: writeAllowed,
             policy_revision: team.policy_revision,
           },
           binding,
@@ -870,9 +875,20 @@ export async function getCapabilities(
 export async function connectTeam(
   pool: Pool,
   input: ConnectInput,
+  requireE2ee = false,
 ): Promise<Record<string, unknown>> {
   return inTransaction(pool, async (client) => {
       const serverId = await serverInstanceId(client);
+      if (requireE2ee && input.cipher_profile !== "age-v1") {
+        throw new ProtocolError(
+          403,
+          "cipher-policy-violation",
+          "this server only accepts end-to-end encrypted teams",
+          { write_allowed_ciphers: ["age-v1"] },
+          { serverInstanceId: serverId, teamId: input.team_id },
+        );
+      }
+      const ciphers = requireE2ee ? ["age-v1"] : ["none", "age-v1"];
       // The team and its opening policy row.
       // team_policy_history is required: capabilitySnapshot (and so
       // GET /v1/capabilities) reads it, and a team without it is out of bounds.
@@ -888,12 +904,12 @@ export async function connectTeam(
         `INSERT INTO teams
          (team_id, team_name, members_revision,
           accepted_envelope_versions, write_allowed_ciphers, cipher_profile)
-       VALUES ($1, $2, 0, ARRAY[1], ARRAY['none', 'age-v1']::TEXT[], $3)
+       VALUES ($1, $2, 0, ARRAY[1], $4::TEXT[], $3)
        ON CONFLICT (team_id) DO NOTHING`,
         // A client that sends no declaration leaves NULL. Nothing stands in for
         // it: an absent declaration and a declared 'none' are different facts,
         // and only one of them is safe to act on.
-        [input.team_id, input.team_name, input.cipher_profile ?? null],
+        [input.team_id, input.team_name, input.cipher_profile ?? null, ciphers],
       );
       // A repeat connect writes NOTHING, including no declaration. This route
       // carries no credential, and its safety rests on exactly that: knowing a
@@ -918,8 +934,8 @@ export async function connectTeam(
         `INSERT INTO team_policy_history
          (team_id, policy_revision, effective_from_seq,
           accepted_envelope_versions, write_allowed_ciphers)
-       VALUES ($1, 0, 1, ARRAY[1], ARRAY['none', 'age-v1']::TEXT[])`,
-        [input.team_id],
+       VALUES ($1, 0, 1, ARRAY[1], $2::TEXT[])`,
+        [input.team_id, ciphers],
       );
       // The roster the client owns. member_identity_history is append-only and
       // retires a (team, name) for the life of the team; members is the live set.

@@ -51,6 +51,13 @@ Give the token to the client with `--token-file` (see
 the server to add or revoke one. A token grants access to every team on the
 server. Serve it over HTTPS.
 
+## Requiring encryption
+
+Set `AGMSG_REQUIRE_E2EE=1` to refuse plaintext: `/v1/connect` accepts only
+`cipher_profile: "age-v1"`, new teams allow only that cipher, and
+`/v1/messages` rejects `cipher: "none"` envelopes, including for teams
+registered earlier.
+
 ## Network boundary
 
 Without authentication, run the server only on a network you control. Anyone

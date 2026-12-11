@@ -248,13 +248,13 @@ skip_if_no_age() {
 # --- connect: endpoint/response validation (B6) --------------------------
 
 @test "connect: refuses a non-HTTPS, non-loopback endpoint" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "http://example.invalid" good-token myteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "http://example.invalid" good-token myteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"must be https://"* ]]
 }
 
 @test "connect: refuses an endpoint with no scheme at all" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "example.invalid" good-token myteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "example.invalid" good-token myteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"must start with https://"* ]]
 }
@@ -262,15 +262,16 @@ skip_if_no_age() {
 @test "connect: http://127.0.0.1 (loopback) is accepted without https" {
   # Loopback passes endpoint validation, then connect proceeds to register a
   # real local team. testteam was minted with a team_id in setup().
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
 }
 
-@test "connect: without --e2ee, an address outside the allowlist is still refused (control)" {
+@test "connect --no-e2ee: an address outside the allowlist is still refused (control)" {
   # 0.0.0.0 is not in the private-range allowlist (10/8, 172.16/12, 192.168/16,
   # 169.254/16, 127/8) and nothing listens on port 1 there, so this fails fast
   # either way. The control for the next test: plain sync must still refuse it.
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "http://0.0.0.0:1" testteam
+  # (Encryption is the default, so plain sync is asked for.)
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "http://0.0.0.0:1" testteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"must be https://"* ]]
 }
@@ -309,7 +310,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
   run curl -sS "$ENDPOINT/_test/drop-next-connect"
   [ "$status" -eq 0 ]
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -ne 0 ]
   # Nothing recorded: the binding is only ever written after a 200. This is
   # exactly the state a lost response leaves -- registered there, unknown here.
@@ -317,7 +318,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
 
   # Before #143 this retry was a 409 dead end with no way out but recreating
   # the team (and losing its local history).
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   grep -Fq "adopting that registration" <<<"$output"
   [ -n "$(_binding_field testteam server_instance_id)" ]
@@ -325,7 +326,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
 }
 
 @test "connect: re-attaches to a rebuilt server at the same address and says so (#2035)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local anchored
   anchored="$(_binding_field testteam server_instance_id)"
@@ -359,7 +360,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
 
   local log="$TEST_SKILL_DIR/run/remote-sync.testteam.log" before
   before="$(wc -l < "$log" 2>/dev/null || echo 0)"
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   echo "DIAG(#1176) reconnect: status=$status output=$output"
   [ "$status" -eq 0 ]
   grep -Fq "now answers as server instance" <<<"$output"
@@ -411,7 +412,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
 
   # Plain re-run of an age-v1 registration. Recording 'none' here would be a
   # downgrade written by a retry, against a server that still says age-v1.
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"registered on"*"as 'age-v1'"* ]]
   [ "$(_binding_field testteam cipher_profile)" = "age-v1" ]
@@ -422,7 +423,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
   # so the test performs the named change instead of pasting a printed string.
   [[ "$output" != *"Re-run connect for"* ]]
   [[ "$output" == *"re-run the same connect for"* ]]
-  [[ "$output" == *"with --e2ee added"* ]]
+  [[ "$output" == *"with --e2ee."* ]]
   run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" --e2ee testteam
   [ "$status" -eq 0 ]
   [ "$(_binding_field testteam cipher_profile)" = "age-v1" ]
@@ -470,7 +471,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
   # identity re-check compares rosters, and this test is about the address.
   run bash "$SCRIPTS/join.sh" testteam bob claude-code /tmp/project-a
   [ "$status" -eq 0 ]
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   # History is exactly what makes the disconnect-then-pull workaround refuse
   # (#718's dead end), so the team here has some: the move must not care.
@@ -508,7 +509,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
   # restart path that actually reaches the kill: `sync start` reports "already
   # running" and returns first (measured), so it never gets there. set-endpoint
   # does, and needs the mock server this file has.
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local pidfile engine_pid stamp
   pidfile="$TEST_SKILL_DIR/run/remote-sync.testteam.pid"
@@ -535,7 +536,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
 }
 
 @test "set-endpoint: refuses a different server instance at the new address, naming both ids (#718)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local anchored
   anchored="$(_binding_field testteam server_instance_id)"
@@ -566,7 +567,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
   # binding=new address, stored sync config=old address. The printed remedy is
   # to re-run set-endpoint, so the same-address path must repair the stored
   # config rather than return on the binding comparison alone.
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local sid tid stored="$TEST_SKILL_DIR/db/remote-sync/testteam.json"
   sid="$(_binding_field testteam server_instance_id)"
@@ -583,7 +584,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
 }
 
 @test "set-endpoint: a concurrent disconnect is not overwritten by the verified write (#739 P1-2)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local barrier="$TEST_SKILL_DIR/se-barrier" se_rc=0
   AGMSG_TEST_SET_ENDPOINT_BARRIER="$barrier" \
@@ -612,7 +613,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
 }
 
 @test "set-endpoint: a legacy binding without a revision still cannot overwrite a concurrent disconnect (#739)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   # Make the binding legacy: bindings written before revisions existed carry
   # none, and an empty expected revision made both CAS functions skip their
@@ -641,7 +642,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
 }
 
 @test "set-endpoint: an engine started while it runs ends up running on the new address (#739 P1-2)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   # Put the engine into the stopped state first, so the concurrent start is
   # the only thing that makes it run.
@@ -670,7 +671,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
 }
 
 @test "set-endpoint: refuses a disconnected team and names connect as the deliberate move (#718)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   run bash "$SCRIPTS/remote.sh" disconnect testteam
   [ "$status" -eq 0 ]
@@ -690,7 +691,7 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
   local team="it's a team"
   run bash "$SCRIPTS/join.sh" "$team" alice claude-code /tmp/project-quote
   [ "$status" -eq 0 ]
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" "$team"
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" "$team"
   [ "$status" -eq 0 ]
 
   run curl -sS --get --data-urlencode "team_name=$team" --data-urlencode "profile=age-v1" \
@@ -698,13 +699,13 @@ _binding_field() {  # $1 = team, $2 = json path under remote_binding
   [ "$status" -eq 0 ]
   [[ "$output" == *"age-v1"* ]]
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" "$team"
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" "$team"
   [ "$status" -ne 0 ]
   # Hold the refusal itself: $output is about to be the eval's result, and
   # asserting the endpoint's absence against THAT would be true of anything.
   local msg="$output" printed
   printed="$(printf '%s\n' "$msg" \
-    | sed -n "s/.*re-run the same connect for \(.*\) with --e2ee added\..*/\1/p")"
+    | sed -n "s/.*re-run the same connect for \(.*\) with --e2ee\..*/\1/p")"
   [ -n "$printed" ]
 
   # The real assertion: a shell parsing that fragment gets the team back as ONE
@@ -757,61 +758,61 @@ _capability_endpoint() {
 
 @test "redaction: adoption success does not print the capability" {
   local cap; cap="$(_capability_endpoint)"
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
   assert_no_capability "adopting that registration" \
-    bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+    bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
 }
 
 @test "redaction: an unreadable capabilities response does not print it" {
   local cap; cap="$(_capability_endpoint)"
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
   curl -sS "$ENDPOINT/_test/fail-next?route=capabilities" >/dev/null
   assert_no_capability "capabilities could not be read" \
-    bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+    bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
 }
 
 @test "redaction: an unreadable roster response does not print it" {
   local cap; cap="$(_capability_endpoint)"
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
   curl -sS "$ENDPOINT/_test/fail-next?route=members" >/dev/null
   assert_no_capability "roster could not be read" \
-    bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+    bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
 }
 
 @test "redaction: a server-instance mismatch does not print it" {
   local cap; cap="$(_capability_endpoint)"
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
   curl -sS "$ENDPOINT/_test/rotate-server-id" >/dev/null
   assert_no_capability "now answers as server instance" \
-    bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+    bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
 }
 
 @test "redaction: a team-name mismatch does not print it" {
   local cap; cap="$(_capability_endpoint)"
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
   curl -sS --get --data-urlencode "from=testteam" --data-urlencode "to=someone-elses" \
     "$ENDPOINT/_test/rename-team" >/dev/null
   assert_no_capability "under the name 'someone-elses'" \
-    bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+    bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
 }
 
 @test "redaction: a roster mismatch does not print it" {
   local cap; cap="$(_capability_endpoint)"
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
   local cfg="$TEST_SKILL_DIR/teams/testteam/config.json" updated
   updated="$(sqlite_mem "SELECT json_set(CAST(readfile('$(rf "$cfg")') AS TEXT), '\$.agents.intruder', json_object('member_id', '018f3f7e-9999-7000-8000-00000000cafe'));")"
   printf '%s' "$updated" > "$cfg"
   assert_no_capability "differs from this team's roster" \
-    bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+    bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
 }
 
 @test "redaction: a cipher-profile mismatch does not print it" {
   local cap; cap="$(_capability_endpoint)"
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
   curl -sS --get --data-urlencode "team_name=testteam" --data-urlencode "profile=age-v1" \
     "$ENDPOINT/_test/declare-cipher" >/dev/null
   assert_no_capability "Refusing to record a profile" \
-    bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+    bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
 }
 
 @test "redaction: the helper drops path, query, fragment and userinfo" {
@@ -826,7 +827,7 @@ _capability_endpoint() {
 }
 
 @test "connect: a member the server does not list is reported and connect continues (#2035)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
 
   # Give the local team a member the server's registration does not have. The
@@ -837,7 +838,7 @@ _capability_endpoint() {
   updated="$(sqlite_mem "SELECT json_set(CAST(readfile('$(rf "$cfg")') AS TEXT), '\$.agents.intruder', json_object('member_id', '018f3f7e-9999-7000-8000-00000000dead'));")"
   printf '%s' "$updated" > "$cfg"
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   grep -Fq "differs from this team's roster (1 in both; 1 only here, joined after the registration; 0 on the server that left this team; 0 on the server with no record here)" <<<"$output"
   grep -Fq "adopting that registration" <<<"$output"
@@ -853,7 +854,7 @@ _capability_endpoint() {
 # the second connect rewrites the evidence under test (a slow macOS runner
 # saw an emptied journal vouch for the registration). Stop it first.
 _connect_then_stop_engine() {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   bash "$SCRIPTS/remote.sh" sync stop testteam >/dev/null
 }
@@ -878,7 +879,7 @@ _journal_for_registration() {
   updated="$(sqlite_mem "SELECT json_set(CAST(readfile('$(rf "$cfg")') AS TEXT), '\$.agents.newcomer', json_object('member_id', '018f3f7e-9999-7000-8000-00000000beef'));")"
   printf '%s' "$updated" > "$cfg"
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   grep -Fq "is an earlier state of this team's roster" <<<"$output"
 }
@@ -891,7 +892,7 @@ _journal_for_registration() {
   updated="$(sqlite_mem "SELECT json_set(CAST(readfile('$(rf "$cfg")') AS TEXT), '\$.agents.newcomer', json_object('member_id', '018f3f7e-9999-7000-8000-00000000beef'));")"
   printf '%s' "$updated" > "$cfg"
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   refute grep -Fq "is an earlier state of this team's roster" <<<"$output"
   grep -Fq "1 only here, joined after the registration" <<<"$output"
@@ -909,7 +910,7 @@ _journal_for_registration() {
   updated="$(sqlite_mem "SELECT json_set(CAST(readfile('$(rf "$cfg")') AS TEXT), '\$.agents.newcomer', json_object('member_id', '018f3f7e-9999-7000-8000-00000000beef'));")"
   printf '%s' "$updated" > "$cfg"
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   refute grep -Fq "is an earlier state of this team's roster" <<<"$output"
   grep -Fq "1 only here, joined after the registration" <<<"$output"
@@ -927,7 +928,7 @@ _journal_for_registration() {
   updated="$(sqlite_mem "SELECT json_set(CAST(readfile('$(rf "$cfg")') AS TEXT), '\$.agents.newcomer', json_object('member_id', '018f3f7e-9999-7000-8000-00000000beef'));")"
   printf '%s' "$updated" > "$cfg"
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   refute grep -Fq "is an earlier state of this team's roster" <<<"$output"
   grep -Fq "1 only here, joined after the registration" <<<"$output"
@@ -949,7 +950,7 @@ _drop_local_member() {
   bash "$SCRIPTS/join.sh" testteam bob claude-code /tmp/project-b
   _drop_local_member alice
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   grep -Fq "(0 in both; 1 only here, joined after the registration; 1 on the server that left this team; 0 on the server with no record here)" <<<"$output"
 }
@@ -961,7 +962,7 @@ _drop_local_member() {
   # No journal to vouch for the registration (lost, or a different team).
   : > "$TEST_SKILL_DIR/teams/testteam/roster.jsonl"
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   grep -Fq "0 on the server that left this team; 1 on the server with no record here" <<<"$output"
   grep -Fq "no member of team 'testteam' is on the server's list for this team id" <<<"$output"
@@ -974,7 +975,7 @@ _drop_local_member() {
   _drop_local_member alice
   printf '{not json\n' > "$TEST_SKILL_DIR/teams/testteam/roster.jsonl"
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   grep -Fq "(0 in both; 1 only here, joined after the registration; 1 on the server and not here)" <<<"$output"
   grep -Fq "roster journal ($TEST_SKILL_DIR/teams/testteam/roster.jsonl) could not be read" <<<"$output"
@@ -982,25 +983,25 @@ _drop_local_member() {
 }
 
 @test "connect: a renamed member keeps its id and is not reported as drift (#2035)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local cfg="$TEST_SKILL_DIR/teams/testteam/config.json" updated
   # Same member id under a new name: the server still lists it as alice.
   updated="$(sqlite_mem "SELECT json_set(json_remove(j, '\$.agents.alice'), '\$.agents.alicia', json_extract(j, '\$.agents.alice')) FROM (SELECT CAST(readfile('$(rf "$cfg")') AS TEXT) AS j);")"
   printf '%s' "$updated" > "$cfg"
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   refute grep -Fq "differs from this team's roster" <<<"$output"
 }
 
 @test "connect: a different team name on the registration is reported and connect continues (#2035)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   curl -sS --get --data-urlencode "from=testteam" --data-urlencode "to=other-name" \
     "$ENDPOINT/_test/rename-team" >/dev/null
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   grep -Fq "under the name 'other-name'; this team is 'testteam'. The team id matches, so continuing." <<<"$output"
   grep -Fq "adopting that registration" <<<"$output"
@@ -1016,7 +1017,7 @@ _drop_local_member() {
   # the line was printed at all: "no token in the output" is trivially true of
   # no output, and would keep passing if the message were deleted or renamed.
   local secret="agsy_do_not_print_this_token"
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT/t/$secret" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT/t/$secret" testteam
   [[ "$output" == *"Connecting team 'testteam' to"* ]]
   [[ "$output" == *"127.0.0.1:$MOCK_PORT"* ]]
   [[ "$output" != *"$secret"* ]]
@@ -1040,7 +1041,7 @@ _drop_local_member() {
   export MOCK_CONNECT_STATUS
   restart_mock_server
   local secret="agsy_do_not_print_this_token"
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT/t/$secret" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT/t/$secret" testteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"connect failed"* ]]
   [[ "$output" == *"returned HTTP 503"* ]]
@@ -1083,7 +1084,7 @@ _drop_local_member() {
   MOCK_TEAM_CIPHER_PROFILE=age-v1
   restart_mock_server
 
-  AGMSG_OPERATOR_GUIDANCE=caller run bash "$SCRIPTS/remote.sh" pull \
+  AGMSG_OPERATOR_GUIDANCE=caller run bash "$SCRIPTS/remote.sh" pull --no-e2ee \
     --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
   [ "$status" -eq 0 ]
 
@@ -1109,7 +1110,7 @@ _drop_local_member() {
   # for a refused connection, node's "fetch failed") is what only reaches
   # the operator because the redirect is gone -- that is the actual claim
   # this PR makes, so it is what has to be pinned.
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "http://127.0.0.1:1" newteam
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "http://127.0.0.1:1" newteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"fetch failed"* ]] &&
     [[ "$output" == *"could not look up 'newteam'"* ]]
@@ -1123,7 +1124,7 @@ _drop_local_member() {
   # or this is indistinguishable from before the fix.
   MOCK_LOOKUP_BAD=protocol restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" newteam
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" newteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"team lookup answer is not a lookup result"* ]] &&
     [[ "$output" != *"unreachable"* ]]
@@ -1140,7 +1141,7 @@ _drop_local_member() {
   # have to get through; the injected marker must not.
   MOCK_LOOKUP_BAD=http_error restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" newteam
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" newteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"HTTP 503"* ]] &&
     [[ "$output" != *"MARKER-INJECTED"* ]]
@@ -1155,7 +1156,7 @@ _drop_local_member() {
   # touch -- the parse never gets that far.
   MOCK_LOOKUP_BAD=malformed_json restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" newteam
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" newteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"HTTP 200"*"invalid JSON"* ]] &&
     [[ "$output" != *"MARKER-INJECTED"* ]]
@@ -1243,18 +1244,18 @@ _drop_local_member() {
 }
 
 @test "connect: requires the response protocol header" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" missing-protocol-header-token myteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" missing-protocol-header-token myteam
   [ "$status" -ne 0 ]
   [ ! -f "$SCRIPTS/../run/remote-credentials/myteam.json" ]
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" wrong-protocol-header-token myteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" wrong-protocol-header-token myteam
   [ "$status" -ne 0 ]
   [ ! -f "$SCRIPTS/../run/remote-credentials/myteam.json" ]
 }
 
 @test "connect: rejects capability limits that differ from the engine validator" {
   for token in max-blob-zero-token max-blob-over-token future-policy-boundary-token; do
-    run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" "$token" myteam
+    run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" "$token" myteam
     [ "$status" -ne 0 ]
     [ ! -f "$SCRIPTS/../run/remote-credentials/myteam.json" ]
   done
@@ -1262,26 +1263,26 @@ _drop_local_member() {
 
 @test "connect: bounds response body and header capture before validation" {
   for token in large-body-token large-header-token; do
-    run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" "$token" myteam
+    run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" "$token" myteam
     [ "$status" -ne 0 ]
     [ ! -f "$SCRIPTS/../run/remote-credentials/myteam.json" ]
   done
 }
 
 @test "connect: refuses subdomain-suffix bypass of the loopback exception (127.0.0.1.evil.com)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "http://127.0.0.1.evil.invalid:${MOCK_PORT}" good-token myteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "http://127.0.0.1.evil.invalid:${MOCK_PORT}" good-token myteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"must be https://"* ]]
 }
 
 @test "connect: refuses subdomain-suffix bypass of the loopback exception (localhost.evil.com)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "http://localhost.evil.invalid:${MOCK_PORT}" good-token myteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "http://localhost.evil.invalid:${MOCK_PORT}" good-token myteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"must be https://"* ]]
 }
 
 @test "connect: refuses the userinfo bypass of the loopback exception (localhost@evil.com)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "http://localhost@evil.invalid" good-token myteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "http://localhost@evil.invalid" good-token myteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"userinfo"* ]]
 }
@@ -1289,7 +1290,7 @@ _drop_local_member() {
 # --- connect -------------------------------------------------------------
 
 @test "connect: registers a client-owned team (happy path, Done-when 1)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   # Same name on both sides — the ordinary case — so the line says it once.
   [[ "$output" == *"Connected: team 'testteam' (plain)."* ]]
@@ -1311,7 +1312,7 @@ _drop_local_member() {
   teardown
   setup
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   # The local name leads; the server's is offered as the server's.
   [[ "$output" == *"Connected: team 'testteam' (on the server: 'renamed-upstream') (plain)."* ]]
@@ -1371,7 +1372,7 @@ _drop_local_member() {
 @test "set-endpoint: a plaintext team is still refused a move to an address outside the allowlist" {
   MOCK_TEAM_CIPHER_PROFILE=none
   restart_mock_server
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   run bash "$SCRIPTS/remote.sh" set-endpoint --endpoint "http://0.0.0.0:$MOCK_PORT" testteam
   [ "$status" -ne 0 ]
@@ -1383,10 +1384,10 @@ _drop_local_member() {
   skip_if_no_age
   bash "$SCRIPTS/key.sh" generate testteam
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   [[ "$output" == *"plain sync was selected"* ]]
-  [[ "$output" == *"pass --e2ee"* ]]
+  [[ "$output" == *"drop --no-e2ee"* ]]
   [ ! -f "$TEST_SKILL_DIR/db/remote-sync/testteam.json" ]
   [ -f "$TEST_SKILL_DIR/run/remote-sync.testteam.pid" ]
   run bash "$SCRIPTS/remote.sh" status testteam
@@ -1408,7 +1409,7 @@ _drop_local_member() {
 }
 
 @test "connect: moves the team into its own per-team store (Done-when 2)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   # A connected team's rows are migrated out of the shared store into a
   # per-team one; connect exits non-zero if that migration fails.
@@ -1422,7 +1423,7 @@ _drop_local_member() {
   # Git-Bash fallback is deliberately the unchanged prior behavior there, so
   # there is nothing to prove on that platform anyway.
   skip_on_windows "#1941: no setsid/perl fallback claimed on native Windows"
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   local pidfile="$SCRIPTS/../run/remote-sync.testteam.pid"
   wait_for_file "$pidfile"
   bash "$SCRIPTS/remote.sh" sync stop testteam
@@ -1533,7 +1534,7 @@ _drop_local_member() {
 }
 
 @test "connect: starts a background sync engine that disconnect stops (Done-when 4)" {
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   local pidfile="$SCRIPTS/../run/remote-sync.testteam.pid"
   wait_for_file "$pidfile"
   bash "$SCRIPTS/remote.sh" disconnect testteam
@@ -1548,7 +1549,7 @@ _drop_local_member() {
     > "$TEST_SKILL_DIR/teams/legacyteam/config.json"
   bash -c '. "$1/scripts/lib/storage.sh"; agmsg_storage_load; storage_init "$2" >/dev/null' \
     x "$SCRIPTS/.." legacyteam
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" legacyteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" legacyteam
   [ "$status" -eq 0 ]
   local cfg="$TEST_SKILL_DIR/teams/legacyteam/config.json"
   # The whole roster is now id-holding (all-or-none): a team_id and a member_id
@@ -1565,11 +1566,11 @@ _drop_local_member() {
   # steps had failed. The server's rule is unchanged and still right (a team_id
   # registers once, refused like a non-fast-forward push); what changed is that
   # the client no longer sends a registration it can see is already done.
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   local first_revision
   first_revision="$(_binding_field testteam binding_revision)"
 
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   grep -Fq "adopting that registration" <<<"$output"
   # No POST was attempted: the announcement that precedes it is absent, and a
@@ -1588,9 +1589,9 @@ _drop_local_member() {
 }
 
 @test "status: with no <team> lists every locally-known connected team" {
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   bash "$SCRIPTS/join.sh" secondteam alice claude-code /tmp/project-a >/dev/null
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" secondteam >/dev/null
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" secondteam >/dev/null
   run bash "$SCRIPTS/remote.sh" status
   [ "$status" -eq 0 ]
   [[ "$output" == *"testteam"* ]]
@@ -1602,7 +1603,7 @@ _drop_local_member() {
 # --- disconnect ------------------------------------------------------------
 
 @test "disconnect: stops the engine and clears local state" {
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   run bash "$SCRIPTS/remote.sh" disconnect testteam
   [ "$status" -eq 0 ]
   [[ "$output" == *"Disconnected 'testteam'. Local sync state cleared"* ]]
@@ -1615,7 +1616,7 @@ _drop_local_member() {
 
 @test "disconnect: a pulled no-auth team does not report a failed credential revoke" {
   local pull_team_id="018f3f7e-2222-7000-8000-000000000002"
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" \
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" \
     --team-id "$pull_team_id" cloned
   [ "$status" -eq 0 ]
 
@@ -1637,7 +1638,7 @@ _drop_local_member() {
   # traps TERM and reports it: receiving TERM proves disconnect has already
   # taken its snapshot and is inside the engine stop, which is exactly the gap.
   # The replacement lands there, and only then is the engine let go.
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   local cfg="$SCRIPTS/../teams/testteam/config.json"
   local pidfile="$SCRIPTS/../run/remote-sync.testteam.pid"
   local termed="$TEST_SKILL_DIR/engine-termed"
@@ -1701,7 +1702,7 @@ PY
   # stop, a separate process asks for the same lock with a short retry budget
   # and must be refused. Nothing here depends on who wins a lock -- being shut
   # out IS the invariant.
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   local pidfile="$SCRIPTS/../run/remote-sync.testteam.pid"
   local termed="$TEST_SKILL_DIR/engine-termed"
   local release="$TEST_SKILL_DIR/engine-release"
@@ -1752,7 +1753,7 @@ PY
 # --- status --json (ADR 0007 addendum) --------------------------------------
 
 @test "status --json: reports the strict schema for an active connection" {
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   run bash "$SCRIPTS/remote.sh" status testteam --json
   [ "$status" -eq 0 ]
   [ "$(echo "$output" | wc -l | tr -d ' ')" -eq 1 ]
@@ -1769,7 +1770,7 @@ PY
 }
 
 @test "status --json: reports state=disconnected after disconnect" {
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   bash "$SCRIPTS/remote.sh" disconnect testteam
   run bash "$SCRIPTS/remote.sh" status testteam --json
   [ "$status" -eq 0 ]
@@ -1791,9 +1792,9 @@ PY
 }
 
 @test "status --json: with no <team>, emits one JSONL line per connected team" {
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   bash "$SCRIPTS/join.sh" otherteam bob claude-code /tmp/project-b
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" otherteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" otherteam
   run bash "$SCRIPTS/remote.sh" status --json
   [ "$status" -eq 0 ]
   [ "$(echo "$output" | wc -l | tr -d ' ')" -eq 2 ]
@@ -1809,7 +1810,7 @@ PY
 @test "status: a team name containing a single quote doesn't break status or status --json (#87-class / .param set fix)" {
   local team="o'brien-team"
   bash "$SCRIPTS/join.sh" "$team" carol claude-code /tmp/project-c
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" "$team"
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" "$team"
   [ "$status" -eq 0 ]
   [[ ! "$output" =~ ".parameter" ]]
   run bash "$SCRIPTS/remote.sh" status "$team"
@@ -1829,9 +1830,9 @@ _truncate_team_config() {  # $1 = team -> replaces its config.json with malforme
 }
 
 @test "status --json (aggregate): a team whose config could not be read gets an explicit line, not silence (#650)" {
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   bash "$SCRIPTS/join.sh" beta dave claude-code /tmp/project-beta
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" beta
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" beta
   _truncate_team_config beta
   bash "$SCRIPTS/join.sh" gamma erin claude-code /tmp/project-gamma  # joined, never connected
 
@@ -1854,7 +1855,7 @@ _truncate_team_config() {  # $1 = team -> replaces its config.json with malforme
 
 @test "status <team> --json: an unreadable config is distinguishable from a genuinely unconnected team (#650)" {
   bash "$SCRIPTS/join.sh" beta dave claude-code /tmp/project-beta
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" beta
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" beta
   _truncate_team_config beta
 
   run bash "$SCRIPTS/remote.sh" status beta --json
@@ -1868,7 +1869,7 @@ _truncate_team_config() {  # $1 = team -> replaces its config.json with malforme
 
 @test "status <team>: the text form distinguishes unreadable from unconnected too, with no leaked sqlite error (#650)" {
   bash "$SCRIPTS/join.sh" beta dave claude-code /tmp/project-beta
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" beta
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" beta
   _truncate_team_config beta
 
   run bash "$SCRIPTS/remote.sh" status beta
@@ -1882,7 +1883,7 @@ _truncate_team_config() {  # $1 = team -> replaces its config.json with malforme
 
 @test "status (aggregate, text): an unreadable team is reported and suppresses the false-reassuring 'No teams are connected' (#650)" {
   bash "$SCRIPTS/join.sh" beta dave claude-code /tmp/project-beta
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" beta
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" beta
   _truncate_team_config beta
 
   run bash "$SCRIPTS/remote.sh" status
@@ -1893,7 +1894,7 @@ _truncate_team_config() {  # $1 = team -> replaces its config.json with malforme
 
 @test "status <team> --json: a lock that cannot be acquired is reported as unreadable, not never-connected (#650)" {
   bash "$SCRIPTS/join.sh" beta dave claude-code /tmp/project-beta
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" beta
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" beta
   local lock="$TEST_SKILL_DIR/teams/beta/.config.lock"
   mkdir "$lock"
 
@@ -1921,7 +1922,7 @@ _truncate_team_config() {  # $1 = team -> replaces its config.json with malforme
   # implementation both call, in case a future edit reintroduces a
   # divergent path.
   bash "$SCRIPTS/join.sh" beta dave claude-code /tmp/project-beta
-  bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" beta
+  bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" beta
   local cfg="$TEST_SKILL_DIR/teams/beta/config.json"
   local valid_cfg
   valid_cfg="$(cat "$cfg")"
@@ -2069,7 +2070,7 @@ PULL_TEAM_ID=018f3f7e-2222-7000-8000-000000000002
   MOCK_TEAM_CIPHER_PROFILE=none
   restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
   [ "$status" -eq 0 ]
   local cmd_name
   cmd_name="$(basename "$TEST_SKILL_DIR")"
@@ -2130,7 +2131,7 @@ PULL_TEAM_ID=018f3f7e-2222-7000-8000-000000000002
   # -- confirmed by grepping cmd_pull for both curl helper names and finding
   # neither. testteam already exists locally (setup()) and was minted with
   # this mock server's team_id, so this is the cheapest way to reach it.
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   [ "$(curl -sS "$ENDPOINT/_test/last-client-version" | jq -r '.value')" = "v1.3.1-test" ]
   # connect started a background engine that keeps polling with the version it
@@ -2140,13 +2141,13 @@ PULL_TEAM_ID=018f3f7e-2222-7000-8000-000000000002
   bash "$SCRIPTS/remote.sh" disconnect testteam
 
   # pull: remote-sync.mjs's fetch() path only (see above).
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" versioned1
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" versioned1
   [ "$status" -eq 0 ]
   [ "$(curl -sS "$ENDPOINT/_test/last-client-version" | jq -r '.value')" = "v1.3.1-test" ]
   bash "$SCRIPTS/remote.sh" disconnect versioned1
 
   rm -f "$TEST_SKILL_DIR/VERSION"
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" versioned2
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" versioned2
   [ "$status" -eq 0 ]
   [ "$(curl -sS "$ENDPOINT/_test/last-client-version" | jq -r '.value')" = "unknown" ]
   bash "$SCRIPTS/remote.sh" disconnect versioned2
@@ -2162,7 +2163,7 @@ PULL_TEAM_ID=018f3f7e-2222-7000-8000-000000000002
   # disconnected, not forgotten, so it can be connected again.
   printf 'v1.3.1-\xc3-bad\n' > "$TEST_SKILL_DIR/VERSION"
   run env LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 \
-    bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+    bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   refute grep -qF -- "illegal byte sequence" <<<"$output"
   refute grep -qF -- "sed:" <<<"$output"
@@ -2197,7 +2198,7 @@ _deny_engine_pidfile() {
   restart_mock_server
   _deny_engine_pidfile cloned
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
   chmod u+w "$TEST_SKILL_DIR/run/remote-sync.cloned.pid" 2>/dev/null || true
   # Pull's purpose is to bring the team here, and it did.
   [ "$status" -eq 0 ]
@@ -2215,7 +2216,7 @@ _deny_engine_pidfile() {
   bash "$SCRIPTS/join.sh" bound alice claude-code /tmp/project-bound >/dev/null
   _deny_engine_pidfile bound
 
-  run bash "$SCRIPTS/remote.sh" connect bound --endpoint "$ENDPOINT"
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee bound --endpoint "$ENDPOINT"
   chmod u+w "$TEST_SKILL_DIR/run/remote-sync.bound.pid" 2>/dev/null || true
   # Connect's purpose is the binding, and it is written by this point.
   [ "$status" -eq 0 ]
@@ -2233,7 +2234,7 @@ _deny_engine_pidfile() {
   MOCK_TEAM_CIPHER_PROFILE=none
   restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
   [ "$status" -eq 0 ]
   # "Machine two ... pulls the team down, and continues" — continuing IS the
   # engine. A pulled team that only cloned would report a send as "Sent" and
@@ -2258,7 +2259,7 @@ _deny_engine_pidfile() {
   # The mock deliberately still answers with a members array, so this fails if
   # the client starts trusting one again rather than merely because none was
   # offered.
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
   [ "$status" -eq 0 ]
   local cfg agents
   cfg="$TEST_SKILL_DIR/teams/cloned/config.json"
@@ -2269,7 +2270,7 @@ _deny_engine_pidfile() {
 @test "remote pull: refuses a team that already has history" {
   bash "$SCRIPTS/join.sh" occupied alice claude-code /tmp/project-b >/dev/null
   bash "$SCRIPTS/send.sh" occupied alice alice "already mine" >/dev/null
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" occupied
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" occupied
   [ "$status" -ne 0 ]
   [[ "$output" == *"already has history"* ]]
 }
@@ -2285,7 +2286,7 @@ _deny_engine_pidfile() {
   sqlite3 "$db" "INSERT INTO messages (team, from_agent, to_agent, body, created_at)
                  VALUES ('legacyteam','alice','alice','old news','2026-01-01T00:00:00Z');"
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" legacyteam
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" legacyteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"already has history"* ]]
 }
@@ -2298,7 +2299,7 @@ _deny_engine_pidfile() {
   # A team joined locally mints its own id, so this is the everyday collision:
   # same name, different team, no history to trip the earlier guard.
   bash "$SCRIPTS/join.sh" clash alice claude-code /tmp/project-clash >/dev/null
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" clash
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" clash
   [ "$status" -ne 0 ] || return 1
 
   # Both ids, labelled, so the operator can tell which is which.
@@ -2343,7 +2344,7 @@ d['remote_binding'] = {'endpoint': 'https://elsewhere.example',
                        'disconnected_at': None}
 open(p, 'w').write(json.dumps(d) + '\n')
 PY_BIND
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" clashconn
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" clashconn
   [ "$status" -ne 0 ] || return 1
   # Captured before anything else runs. `run` overwrites $output, so a second
   # `run` used to check an ABSENCE would be greping the previous grep's empty
@@ -2376,7 +2377,7 @@ d['remote_binding'] = {'endpoint': 'https://elsewhere.example',
                        'disconnected_at': '2026-07-31T00:00:00Z'}
 open(p, 'w').write(json.dumps(d) + '\n')
 PY_BIND
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" clashoff
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" clashoff
   [ "$status" -ne 0 ] || return 1
   out="$output"
   printf '%s\n' "$out" | grep -q -F -- "rename-team.sh' " || return 1
@@ -2389,7 +2390,7 @@ PY_BIND
   # The printed `pull --team-id` line carries the team name back to a shell.
   local qteam="it's a clash"
   bash "$SCRIPTS/join.sh" "$qteam" alice claude-code /tmp/project-clash-quoted >/dev/null
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" "$qteam"
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" "$qteam"
   [ "$status" -ne 0 ] || return 1
   out="$output"
   # The pull route no longer carries the local name -- it deliberately ends in
@@ -2403,7 +2404,8 @@ PY_BIND
   [ "$1" = bash ] || return 1
   [ -f "$2" ] || return 1
   [ "$5" = "$ENDPOINT" ] || return 1
-  [ "$7" = "$PULL_TEAM_ID" ] || return 1
+  [ "$6" = --no-e2ee ] || return 1
+  [ "$8" = "$PULL_TEAM_ID" ] || return 1
 
   # The rename route is where the awkward name has to come back intact.
   line="$(printf '%s\n' "$out" | grep -F -- "rename-team.sh' " | head -1)"
@@ -2418,7 +2420,7 @@ PY_BIND
   # Same split as everywhere else: the facts are true however agmsg was
   # invoked; the routes are this install's.
   bash "$SCRIPTS/join.sh" clash2 alice claude-code /tmp/project-clash2 >/dev/null
-  AGMSG_OPERATOR_GUIDANCE=caller run bash "$SCRIPTS/remote.sh" pull \
+  AGMSG_OPERATOR_GUIDANCE=caller run bash "$SCRIPTS/remote.sh" pull --no-e2ee \
     --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" clash2
   [ "$status" -ne 0 ] || return 1
   printf '%s\n' "$output" | grep -q 'local id:' || return 1
@@ -2430,14 +2432,14 @@ PY_BIND
 @test "remote pull: requires an endpoint, a team id and a local name" {
   run bash "$SCRIPTS/remote.sh" pull --team-id "$PULL_TEAM_ID" cloned
   [ "$status" -ne 0 ]
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" cloned
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" cloned
   [ "$status" -ne 0 ]
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID"
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID"
   [ "$status" -ne 0 ]
 }
 
 @test "remote pull: the cloned team can be read with the ordinary commands" {
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" cloned
   [ "$status" -eq 0 ]
   # The point of the whole step: the history is here, not just the team.
   [[ "$output" == *"2 message(s)"* ]]
@@ -2451,7 +2453,7 @@ PY_BIND
   MOCK_PULL_MIXED=1
   restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" mixed
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" mixed
   [ "$status" -eq 0 ]
   [[ "$output" == *"80 message(s)"* ]]
 
@@ -2480,7 +2482,7 @@ PY_BIND
   MOCK_TEAM_CIPHER_PROFILE=none
   restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" named
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" named
   [ "$status" -eq 0 ]
   local cfg
   cfg="$TEST_SKILL_DIR/teams/named/config.json"
@@ -2508,7 +2510,7 @@ PY_BIND
   MOCK_TEAM_CIPHER_PROFILE=age-v1
   restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
   [ "$status" -eq 0 ]
 
   local cfg
@@ -2537,16 +2539,64 @@ PY_BIND
   [ "$(_binding_field testteam endpoint)" = "http://0.0.0.0:$MOCK_PORT" ]
 }
 
-@test "remote pull: without --e2ee an address outside the allowlist is refused before any request, and the refusal names --e2ee" {
+@test "remote pull --no-e2ee: an address outside the allowlist is refused before any request" {
   MOCK_TEAM_CIPHER_PROFILE=age-v1
   restart_mock_server
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "http://0.0.0.0:$MOCK_PORT" --team-id "$PULL_TEAM_ID" encrypted
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "http://0.0.0.0:$MOCK_PORT" --team-id "$PULL_TEAM_ID" encrypted
   [ "$status" -ne 0 ]
   grep -qF 'must be https://' <<<"$output"
-  grep -qF -- '--e2ee' <<<"$output"
+  grep -qF -- '--no-e2ee' <<<"$output"
   # Refused by the address, before the team snapshot: pull's own progress
   # lines (the first is printed before the first request) never start.
   refute grep -qF 'pulling encrypted' <<<"$output"
+}
+
+@test "e2ee default: connect without a flag binds a new team as age-v1" {
+  skip_if_no_age
+  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"age-v1 encrypted"* ]]
+  [ "$(_binding_field testteam cipher_profile)" = "age-v1" ]
+}
+
+@test "e2ee default: reconnecting a plaintext team keeps it plaintext" {
+  MOCK_TEAM_CIPHER_PROFILE=none
+  restart_mock_server
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
+  [ "$status" -eq 0 ]
+  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"was bound without encryption"* ]]
+  [ "$(_binding_field testteam cipher_profile)" = "none" ]
+}
+
+@test "e2ee default: connect without age fails before registering, naming --no-e2ee" {
+  local tool path_dir="$TEST_SKILL_DIR/no-age-bin"
+  mkdir -p "$path_dir"
+  for tool in $(compgen -c | sort -u); do
+    case "$tool" in age|age-keygen) continue ;; esac
+    [ -x "$(type -P "$tool")" ] && ln -sf "$(type -P "$tool")" "$path_dir/$tool"
+  done
+  PATH="$path_dir" run "$BASH" "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--no-e2ee"* ]]
+  refute grep -qF 'Connecting team' <<<"$output"
+}
+
+@test "e2ee default: pull without a flag refuses a plaintext team and names --no-e2ee" {
+  skip_if_no_age
+  MOCK_TEAM_CIPHER_PROFILE=none
+  restart_mock_server
+  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" plainteam
+  [ "$status" -ne 0 ]
+  grep -qF -- '--no-e2ee' <<<"$output"
+  refute grep -qF 'fetching messages' <<<"$output"
+}
+
+@test "e2ee default: --e2ee with --no-e2ee is refused" {
+  run bash "$SCRIPTS/remote.sh" connect --e2ee --no-e2ee --endpoint "$ENDPOINT" testteam
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"conflict"* ]]
 }
 
 @test "remote pull --e2ee: an encrypted team is pulled from an address outside the plaintext allowlist" {
@@ -2565,7 +2615,7 @@ PY_BIND
   restart_mock_server
   run bash "$SCRIPTS/remote.sh" pull --e2ee --endpoint "http://0.0.0.0:$MOCK_PORT" --team-id "$PULL_TEAM_ID" plainteam
   [ "$status" -ne 0 ]
-  grep -qF "pull --e2ee: the server declares team 'plainteam' as not encrypted" <<<"$output"
+  grep -qF "pull: the server declares team 'plainteam' as not encrypted" <<<"$output"
   # The snapshot was asked for (its progress line printed) and nothing after it.
   grep -qF 'pulling plainteam' <<<"$output"
   refute grep -qF 'fetching messages' <<<"$output"
@@ -2581,7 +2631,7 @@ PY_BIND
   MOCK_TEAM_CIPHER_PROFILE=age-v1
   restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
   [ "$status" -eq 0 ]
   [[ "$output" != *"Sync engine running"* ]]
   [[ "$output" == *"does not hold the key"* ]]
@@ -2617,7 +2667,7 @@ PY_BIND
   updated="$(sqlite_mem "SELECT json_set(CAST(readfile('$(rf "$cfg")') AS TEXT), '\$.team_id', '$PULL_TEAM_ID', '\$.remote_key.current', json_object('key_id', '$key_id', 'recipient', '$recipient'));")"
   printf '%s' "$updated" > "$cfg"
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
   [ "$status" -eq 0 ]
   [[ "$output" == *"Sync engine start requested"* ]]
   [[ "$output" == *"holds the key for its current epoch"* ]]
@@ -2641,7 +2691,7 @@ PY_BIND
   mkdir -p "$(dirname "$db")"
   printf 'not a database' > "$db"
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" broken
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" broken
   [ "$status" -ne 0 ]
   # It says something at all -- the defect was silence.
   [ -n "$output" ]
@@ -2659,7 +2709,7 @@ PY_BIND
   MOCK_TEAM_CIPHER_PROFILE=""
   restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" undeclared
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" undeclared
   [ "$status" -eq 0 ]
 
   local cfg
@@ -2687,7 +2737,7 @@ PY_BIND
   MOCK_TEAM_CIPHER_PROFILE=age-v1
   restart_mock_server
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
   [ "$status" -eq 0 ]
   [[ "$output" == *"This team is encrypted"* ]]
   # The remedy, in a form that can be typed: an absolute path (remote.sh is
@@ -2822,7 +2872,7 @@ PY_BIND
   bash "$PEER_SKILL_DIR/scripts/internal/init-db.sh"
   local peer_scripts="$PEER_SKILL_DIR/scripts"
 
-  run bash "$peer_scripts/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$team_id" encrypted
+  run bash "$peer_scripts/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$team_id" encrypted
   [ "$status" -eq 0 ]
 
   digest="$(shasum -a 256 "$snapshot" | awk '{print $1}')"
@@ -2891,7 +2941,7 @@ PY_BIND
   bash "$PEER_SKILL_DIR/scripts/internal/init-db.sh"
   local peer_scripts="$PEER_SKILL_DIR/scripts"
 
-  run bash "$peer_scripts/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$team_id" encrypted
+  run bash "$peer_scripts/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$team_id" encrypted
   [ "$status" -eq 0 ]
   [[ "$output" == *"local but locked"* ]]
   # The remedy has to be typable. `remote.sh` is not on PATH, and --bundle
@@ -3013,7 +3063,7 @@ PY_BIND
   bash "$PEER_SKILL_DIR/scripts/internal/init-db.sh"
   local peer_scripts="$PEER_SKILL_DIR/scripts"
 
-  run bash "$peer_scripts/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$team_id" encrypted
+  run bash "$peer_scripts/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$team_id" encrypted
   [ "$status" -eq 0 ]
 
   # Combining the new mode with any other input mode is an error, not a
@@ -3165,7 +3215,7 @@ PY
   bash "$PEER_SKILL_DIR/scripts/internal/init-db.sh"
   local peer_scripts="$PEER_SKILL_DIR/scripts"
 
-  run bash "$peer_scripts/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$team_id" encrypted
+  run bash "$peer_scripts/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$team_id" encrypted
   [ "$status" -eq 0 ]
 
   digest="$(shasum -a 256 "$snapshot" | awk '{print $1}')"
@@ -3276,7 +3326,7 @@ broken_digest_path() {
 # --e2ee test and nothing would notice.
 @test "remote connect without --e2ee: a broken SHA-256 tool does not block it" {
   local broken; broken="$(broken_digest_path)"
-  run env PATH="$broken:$PATH" bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run env PATH="$broken:$PATH" bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
 }
 
@@ -3284,7 +3334,7 @@ broken_digest_path() {
   # The team_id requirement existed to stand in for authentication, and this
   # server has none to stand in for. The second machine should never need a
   # UUID typed across from the first.
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" pulled-team
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" pulled-team
   [ "$status" -eq 0 ]
   local cfg
   cfg="$TEST_SKILL_DIR/teams/pulled-team/config.json"
@@ -3294,7 +3344,7 @@ broken_digest_path() {
 }
 
 @test "remote pull: an unknown name fails without inventing a team" {
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" nosuchteam
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" nosuchteam
   [ "$status" -ne 0 ]
   [[ "$output" == *"no team named"* ]]
   [ ! -d "$TEST_SKILL_DIR/teams/nosuchteam" ]
@@ -3304,7 +3354,7 @@ broken_digest_path() {
   # Not bad data — a question only the operator can answer. The listing has to
   # carry what tells them apart, and must not pull one of them on a guess.
   MOCK_DUPLICATE_NAME=pulled-team restart_mock_server
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" pulled-team
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" pulled-team
   [ "$status" -ne 0 ]
   [[ "$output" == *"2 teams are named"* ]]
   [[ "$output" == *"$PULL_TEAM_ID"* ]]
@@ -3320,7 +3370,7 @@ broken_digest_path() {
 
 @test "remote pull: --team-id still resolves a shared name" {
   MOCK_DUPLICATE_NAME=pulled-team restart_mock_server
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" pulled-team
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" pulled-team
   [ "$status" -eq 0 ]
   [ -f "$TEST_SKILL_DIR/teams/pulled-team/config.json" ]
 }
@@ -3333,7 +3383,7 @@ broken_digest_path() {
 assert_lookup_rejected() {
   local mode="$1"
   MOCK_LOOKUP_BAD="$mode" restart_mock_server
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" pulled-team
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" pulled-team
   [ "$status" -ne 0 ]
   [[ "$output" == *"could not look up 'pulled-team'"* ]]
   [[ "$output" != *"MARKER-INJECTED"* ]]
@@ -3382,7 +3432,7 @@ assert_lookup_rejected() {
   MOCK_PULL_AGE=1
   MOCK_TEAM_CIPHER_PROFILE=age-v1
   restart_mock_server
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" encrypted
   [ "$status" -eq 0 ]
 
   local printed
@@ -3630,7 +3680,7 @@ _previous_count() {  # $1 = team
 }
 
 @test "connect: pointing at a different server archives the replaced binding (#849)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local instance_a revision_a
   instance_a="$(_binding_field testteam server_instance_id)"
@@ -3638,7 +3688,7 @@ _previous_count() {  # $1 = team
   revision_a="$(_binding_field testteam binding_revision)"
 
   start_second_mock_server
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT_B" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT_B" testteam
   [ "$status" -eq 0 ]
 
   # The live binding is B's.
@@ -3656,7 +3706,7 @@ _previous_count() {  # $1 = team
 }
 
 @test "connect: a round trip A -> B -> A restores A's binding and its partition rows (#849)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local instance_a team_id journal
   instance_a="$(_binding_field testteam server_instance_id)"
@@ -3670,14 +3720,14 @@ _previous_count() {  # $1 = team
   printf '%s\n' "{\"type\":\"roster_synced\",\"mutation_id\":\"m-849\",\"server_seq\":\"8\",\"wire_id\":\"550e8400-e29b-41d4-a716-446655440849\",\"server_instance_id\":\"$instance_a\",\"remote_team_id\":\"$team_id\"}" >> "$journal"
 
   start_second_mock_server
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT_B" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT_B" testteam
   [ "$status" -eq 0 ]
 
   # The archived endpoint string is the value the repair needs; connect to it.
   local archived_endpoint
   archived_endpoint="$(_config_json_path testteam 'previous_bindings[0].endpoint')"
   [ "$archived_endpoint" = "$ENDPOINT" ]
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$archived_endpoint" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$archived_endpoint" testteam
   [ "$status" -eq 0 ]
 
   # The SAME server instance, adopted -- not a fresh registration.
@@ -3690,16 +3740,16 @@ _previous_count() {  # $1 = team
 }
 
 @test "connect: flipping between two servers keeps one archive entry per server (#849)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local instance_a
   instance_a="$(_binding_field testteam server_instance_id)"
   start_second_mock_server
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT_B" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT_B" testteam
   [ "$status" -eq 0 ]
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT_B" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT_B" testteam
   [ "$status" -eq 0 ]
   # Two servers ever seen; the one not currently bound is the only entry, no
   # matter how many times the team moved between them.
@@ -3708,19 +3758,19 @@ _previous_count() {  # $1 = team
 }
 
 @test "connect: reconnecting to the same server does not create an archive entry (#849)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   [ "$(_config_json_path testteam previous_bindings)" = "" ]
 }
 
 @test "remote status: shows the replaced endpoint after a re-point (#849)" {
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local endpoint_a="$ENDPOINT"
   start_second_mock_server
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT_B" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT_B" testteam
   [ "$status" -eq 0 ]
   run bash "$SCRIPTS/remote.sh" status testteam
   [ "$status" -eq 0 ]
@@ -3733,14 +3783,14 @@ _previous_count() {  # $1 = team
   # the exact value (it is the input to the restore), and status must not
   # print it.
   local cap; cap="$(_capability_endpoint)"
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$cap" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$cap" testteam
   [ "$status" -eq 0 ]
   local instance_a
   instance_a="$(_binding_field testteam server_instance_id)"
   [ -n "$instance_a" ]
 
   start_second_mock_server
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT_B" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT_B" testteam
   [ "$status" -eq 0 ]
 
   # The archive holds the exact path-bearing endpoint, verbatim.
@@ -3753,7 +3803,7 @@ _previous_count() {  # $1 = team
 
   # The archived exact value is the restore input: reconnecting with it
   # re-anchors to the same server instance.
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$(_config_json_path testteam 'previous_bindings[0].endpoint')" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$(_config_json_path testteam 'previous_bindings[0].endpoint')" testteam
   [ "$status" -eq 0 ]
   [ "$(_binding_field testteam server_instance_id)" = "$instance_a" ]
 }
@@ -3762,13 +3812,13 @@ _previous_count() {  # $1 = team
   # The WHATWG parser deletes TAB/LF before parsing, so without the explicit
   # refusal the raw stored endpoint and the URL actually used would disagree
   # -- and the stored value would split any line-framed reader.
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT/t/pa	th" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT/t/pa	th" testteam
   [ "$status" -ne 0 ]
   grep -qF -- "must not contain control characters" <<<"$output"
   # Control for the refusal's reach: the same endpoint without the control
   # byte is accepted (the refusal is about the byte, not the path). /t/ is
   # the path shape the mock serves the API beneath.
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT/t/path" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT/t/path" testteam
   [ "$status" -eq 0 ]
 }
 
@@ -3777,7 +3827,7 @@ _previous_count() {  # $1 = team
   # older version can still hold them, and the archive keeps whatever the
   # binding held. The fixture below is such a binding: a capability-style
   # path with a raw TAB inside it, and a raw LF in the host region.
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" testteam
   [ "$status" -eq 0 ]
   local cfg="$TEST_SKILL_DIR/teams/testteam/config.json"
   MOCK_PORT="$MOCK_PORT" python3 - "$cfg" <<'PY'
@@ -3793,7 +3843,7 @@ with open(sys.argv[1], "w", encoding="utf-8") as handle:
 PY
 
   start_second_mock_server
-  run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT_B" testteam
+  run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT_B" testteam
   [ "$status" -eq 0 ]
   # The archive keeps the legacy value verbatim (it is still the only pointer
   # back), control bytes and all.
@@ -3846,7 +3896,7 @@ with open(sys.argv[1], "w", encoding="utf-8") as handle:
     handle.write("\n")
 PY
 
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" \
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" \
     --team-id "$pull_team_id" rebound
   [ "$status" -eq 0 ] || { echo "pull refused: $output"; false; }
 

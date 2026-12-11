@@ -13,6 +13,7 @@ const environmentSchema = z.object({
     .refine((value) => BigInt(value) <= 9_223_372_036_854_775_807n,
       "retention maximum exceeds signed BIGINT")
     .optional(),
+  AGMSG_REQUIRE_E2EE: z.enum(["", "0", "1", "false", "true"]).optional(),
   AGMSG_AUTH_TOKENS: z.string().optional(),
   AGMSG_AUTH_TOKENS_FILE: z.string().min(1).optional(),
 });
@@ -24,6 +25,7 @@ export type Config = {
   logLevel: z.infer<typeof environmentSchema>["LOG_LEVEL"];
   retentionMaxLiveMessages: bigint | null;
   authTokens?: AuthToken[];
+  requireE2ee?: boolean;
 };
 
 export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config {
@@ -36,6 +38,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config
     retentionMaxLiveMessages: parsed.AGMSG_RETENTION_MAX_LIVE_MESSAGES === undefined
       ? null
       : BigInt(parsed.AGMSG_RETENTION_MAX_LIVE_MESSAGES),
+    requireE2ee: parsed.AGMSG_REQUIRE_E2EE === "1" || parsed.AGMSG_REQUIRE_E2EE === "true",
     authTokens: loadAuthTokens(parsed.AGMSG_AUTH_TOKENS, parsed.AGMSG_AUTH_TOKENS_FILE),
   };
 }

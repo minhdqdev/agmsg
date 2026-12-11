@@ -32,7 +32,7 @@ teardown() {
   teardown_test_env
 }
 
-connect() { run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" "$@" testteam; }
+connect() { run bash "$SCRIPTS/remote.sh" connect --no-e2ee --endpoint "$ENDPOINT" "$@" testteam; }
 
 @test "token: connect without one is refused with the way to pass it" {
   connect
@@ -98,7 +98,7 @@ connect() { run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" "$@" te
   [[ "$output" == *"characters"* ]]
 }
 
-@test "token: never sent over plaintext http to a public address, even with --e2ee" {
+@test "token: never sent over plaintext http to a public address, even when encrypted" {
   AGMSG_REMOTE_TOKEN="$TOKEN" run bash "$SCRIPTS/remote.sh" connect \
     --endpoint "http://203.0.113.7:8787" --e2ee testteam
   [ "$status" -ne 0 ]
@@ -107,9 +107,9 @@ connect() { run bash "$SCRIPTS/remote.sh" connect --endpoint "$ENDPOINT" "$@" te
 
 @test "token: pull needs one, then stores it" {
   local id=018f3f7e-2222-7000-8000-000000000002
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$id" cloned
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" --team-id "$id" cloned
   [ "$status" -ne 0 ]
-  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" \
+  run bash "$SCRIPTS/remote.sh" pull --no-e2ee --endpoint "$ENDPOINT" \
     --token-file "$TEST_SKILL_DIR/token.in" --team-id "$id" cloned
   [ "$status" -eq 0 ]
   [[ "$output" != *"$TOKEN"* ]]
