@@ -437,6 +437,9 @@ second_machine_pull() {
   [ "$status" -eq 0 ]
   has "$output" "The team key came from the server's escrow."
   lacks "$output" "AGE-SECRET-KEY"
+  # the key install leaves the engine and the closing line to pull
+  lacks "$output" "engine running"
+  [ "$(printf '%s\n' "$output" | grep -c "ready for normal use")" -le 1 ]
   [ "$(jq -r '.remote_key.current.key_id' "$TEST_SKILL_DIR/teams/cloned/config.json")" = \
     "$(jq -r '.remote_key.current.key_id' "$TEST_SKILL_DIR/teams/testteam/config.json")" ]
   [ -f "$TEST_SKILL_DIR/run/remote-credentials/cloned/keys/$(jq -r '.remote_key.current.key_id' "$TEST_SKILL_DIR/teams/cloned/config.json").key" ]

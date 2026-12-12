@@ -5131,6 +5131,38 @@ test("pull bootstrap warns and falls back to full replay when a snapshot read fa
   assert.match(warned, /full roster history is still on the server/u);
 });
 
+test("pull bootstrap says plainly that the key is not here yet, without calling the snapshot unreadable", async () => {
+  const teamId = "018f3f7e-0000-7000-8000-000000000001";
+  const serverId = "018f3f7e-0000-7000-8000-000000000002";
+  const originalWrite = process.stderr.write;
+  let warned = "";
+  process.stderr.write = (chunk) => { warned += chunk; return true; };
+  try {
+    const result = await pullBootstrap(
+      { team: "clone", "team-id": teamId, endpoint: "http://127.0.0.1:8787" }, {
+        publicSnapshotCall: async () => ({
+          server_instance_id: serverId, team_id: teamId, team_name: "source",
+          // min_available_seq "0" -- nothing has ever been retention-cut, so
+          // the replay below reconstructs the roster correctly on its own.
+          min_available_seq: "0", features: ["roster-snapshot"],
+        }),
+        requestPublicCall: async (_config, path) => {
+          if (path === "/v1/roster-snapshot") throw Object.assign(new Error("age identity is not installed"), { state: "pending_key" });
+          return { messages: [], next_after: "0", has_more: false };
+        },
+        rosterDriverCall: async () => { throw new Error("must not seed when the read failed"); },
+        driverCall: async () => [{ type: "sync_apply_result" }],
+        eventCall: async () => {},
+      },
+    );
+    assert.equal(result.imported, 0);
+  } finally {
+    process.stderr.write = originalWrite;
+  }
+  assert.match(warned, /team key is not on this machine yet/u);
+  assert.doesNotMatch(warned, /could not be read or verified/u);
+});
+
 test("pull bootstrap stops, not warns, when min_available_seq is 1 -- the row at sequence 1 is already gone, not merely a floor", async () => {
   // The server's retention deletes every row with team_seq <= through and
   // THEN stores min_available_seq = through, so a floor of "1" already

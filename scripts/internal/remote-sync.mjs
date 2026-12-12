@@ -5685,9 +5685,10 @@ export async function pullBootstrap(args, dependencies = {}) {
           `retention has already cut the roster history this would otherwise replay; nothing ` +
           `was written. Rerun: ${pullRerunCommand(args, serverUrl)}`);
       }
-      process.stderr.write(
-        `agmsg: the server's roster snapshot could not be read or verified (${error.message}); ` +
-        "the full roster history is still on the server, so it will be replayed instead.\n");
+      process.stderr.write(error.state === "pending_key"
+        ? "agmsg: the team key is not on this machine yet, so the roster is read from the full history.\n"
+        : `agmsg: the server's roster snapshot could not be read or verified (${error.message}); ` +
+          "the full roster history is still on the server, so it will be replayed instead.\n");
     }
     if (opened) {
       try {

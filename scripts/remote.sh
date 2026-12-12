@@ -2,8 +2,9 @@
 set -euo pipefail
 
 # Usage:
-#   remote.sh connect --endpoint <url> [--e2ee|--plain] <team>
-#   remote.sh pull --endpoint <url> [--team-id <uuid>] <team>
+#   remote.sh connect --endpoint <url> [--e2ee|--plain] [--machine-name <name>] <team>
+#   remote.sh pull --endpoint <url> [--team-id <uuid>] [--machine-name <name>]
+#     [--password | --password-file <path|->] <team>
 #   remote.sh unlock <team> --bundle <file> --confirm-digest <sha256>
 #   remote.sh unlock <team> --snapshot <file> (--identity <file>|--identity-stdin)
 #     [--confirm-digest <sha256>]
@@ -1281,10 +1282,10 @@ _remote_credential_rows() {
   fi
 }
 
-# _remote_local_hhmm <iso time> -> HH:MM in local time; the input unchanged if it cannot be read.
+# _remote_local_hhmm <iso time> -> HH:MM and zone in local time; the input unchanged if it cannot be read.
 _remote_local_hhmm() {
   local t="$1" out
-  out="$(date -d "$t" +%H:%M 2>/dev/null)" || out="$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "${t%%.*}Z" +%H:%M 2>/dev/null)" || out=""
+  out="$(date -d "$t" '+%H:%M %Z' 2>/dev/null)" || out="$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "${t%%.*}Z" '+%H:%M %Z' 2>/dev/null)" || out=""
   [ -n "$out" ] && printf '%s' "$out" || printf '%s' "$t"
 }
 
@@ -1481,7 +1482,7 @@ _remote_escrow_install_bundle() {
   if ! _remote_escrow_open_bundle "$1" "$2" "$3" "$4" "$opened_dir/bundle"; then
     rm -rf "$opened_dir"; return 1
   fi
-  bash "$SCRIPT_DIR/remote.sh" unlock "$team" --authenticated-bundle-stdin < "$opened_dir/bundle" || rc=$?
+  bash "$SCRIPT_DIR/remote.sh" unlock "$team" --authenticated-bundle-stdin "${@:5}" < "$opened_dir/bundle" || rc=$?
   rm -rf "$opened_dir"
   return "$rc"
 }
@@ -2838,7 +2839,7 @@ cmd_pull() {
   local escrow_refused=0
   if [ "$device_pulled" -eq 1 ] && [ "$binding_cipher" = "age-v1" ] && ! _remote_holds_current_key "$team" "$cfg" \
       && _remote_server_lists_feature "$device_origin" key-escrow; then
-    if _remote_escrow_install_bundle "$team" "$(_remote_endpoint_origin "$endpoint")" "$(_remote_endpoint_origin "$endpoint")" "$pulled_id"; then
+    if _remote_escrow_install_bundle "$team" "$(_remote_endpoint_origin "$endpoint")" "$(_remote_endpoint_origin "$endpoint")" "$pulled_id" --no-engine; then
       echo "The team key came from the server's escrow."
     else
       escrow_refused=1
@@ -3040,7 +3041,7 @@ cmd_escrow_install() {
 
 cmd_unlock() {
   local team="" identity_file="" identity_stdin=0 confirm_digest="" bundle="" \
-    authenticated_stdin=0 snapshots=()
+    authenticated_stdin=0 no_engine=0 snapshots=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --snapshot) snapshots+=("${2:?--snapshot requires a value}"); shift 2 ;;
@@ -3048,6 +3049,7 @@ cmd_unlock() {
       --bundle) bundle="${2:?--bundle requires a value}"; shift 2 ;;
       --bundle=*) bundle="${1#--bundle=}"; shift ;;
       --authenticated-bundle-stdin) authenticated_stdin=1; shift ;;
+      --no-engine) no_engine=1; shift ;;
       --identity) identity_file="${2:?--identity requires a value}"; shift 2 ;;
       --identity=*) identity_file="${1#--identity=}"; shift ;;
       --identity-stdin) identity_stdin=1; shift ;;
@@ -3282,7 +3284,7 @@ EOF
   # and nothing to wait for: the key is installed and the next fetch reads with it.
   if [ "$(_remote_team_sync_mode "$team")" = fetch ]; then
     echo "Unlocked '$team': imported $imported envelope(s); this team syncs on demand, so no sync engine was started."
-    echo "This team is now local and ready for normal use."
+    [ "$no_engine" = 1 ] || echo "This team is now local and ready for normal use."
     [ -z "$handoff_tmp" ] || rm -r "$handoff_tmp"
     trap - EXIT INT TERM HUP
     return 0
@@ -3295,7 +3297,15 @@ EOF
   if [ "$(_remote_sync_mode)" = agmsgd ]; then
     _remote_sync_view request-restart "$team" || echo "agmsg: the key is installed, but the restart request for '$team' could not be recorded; agmsgd uses the key when it next starts the engine." >&2
     echo "Unlocked '$team': imported $imported envelope(s); agmsgd runs the sync engine for this team."
-    echo "This team is now local and ready for normal use."
+    [ "$no_engine" = 1 ] || echo "This team is now local and ready for normal use."
+    [ -z "$handoff_tmp" ] || rm -r "$handoff_tmp"
+    trap - EXIT INT TERM HUP
+    return 0
+  fi
+
+  # --no-engine: the caller (pull) starts the engine and reports the outcome.
+  if [ "$no_engine" = 1 ]; then
+    echo "Unlocked '$team': imported $imported envelope(s)."
     [ -z "$handoff_tmp" ] || rm -r "$handoff_tmp"
     trap - EXIT INT TERM HUP
     return 0
