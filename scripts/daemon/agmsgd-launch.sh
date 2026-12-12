@@ -142,6 +142,12 @@ NODE_CHECK_OUTPUT="$("$NODE_PATH" -e '
   exit 0
 }
 
+# A version manager's shim (mise, asdf) picks its tool by the name it was run
+# as, so it fails under the `agmsgd` name below. Run the binary behind it.
+REAL_NODE="$("$NODE_PATH" -p process.execPath 2>/dev/null)" || REAL_NODE=""
+REAL_NODE="${REAL_NODE%$'\r'}"
+[ -z "$REAL_NODE" ] || [ ! -x "$REAL_NODE" ] || NODE_PATH="$REAL_NODE"
+
 # 5. Hand off. `exec -a agmsgd` reads the entrypoint file exactly once,
 # here, reading the entrypoint file only once.
 exec -a agmsgd "$NODE_PATH" "$SCRIPT_DIR/agmsgd" "$SKILL_DIR" "$DESIRED" "$OP_GEN"

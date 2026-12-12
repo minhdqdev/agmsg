@@ -137,6 +137,29 @@ EOF
   [[ "$output" == *"\"$TEST_SKILL_DIR\",\"on\",\"7\""* ]]
 }
 
+@test "agmsgd-launch: a recorded Node that is a shim is replaced by the binary behind it" {
+  setup_install_db
+  local shim="$TEST_SKILL_DIR/shim-node" real_node
+  real_node="$(node -p process.execPath)"
+  # Like a version manager's shim: it answers when run, and cannot be the process itself.
+  cat > "$shim" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  -e) exec "$real_node" "\$@" ;;
+  -p) echo "$real_node" ;;
+  *) echo "not a valid shim" >&2; exit 1 ;;
+esac
+EOF
+  chmod +x "$shim"
+  sqlite3 "$SKILLDIR_INSTALL_DB" "UPDATE daemon_intent SET desired = 'on', op_gen = 7; UPDATE meta SET node_path = '$shim';"
+  echo '{"bootstrap_version":3}' > "$TEST_SKILL_DIR/run/install-manifest.json"
+  printf 'console.log(JSON.stringify(process.argv.slice(2)));\n' > "$TEST_SKILL_DIR/scripts/daemon/agmsgd"
+
+  run bash "$LAUNCH"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"\"$TEST_SKILL_DIR\",\"on\",\"7\""* ]]
+}
+
 # A PATH holding only what the launcher itself needs (bash builtins aside:
 # dirname and sed), the way a resident manager's minimal PATH might.
 _minimal_path_without_sqlite3() {
