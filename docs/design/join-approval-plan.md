@@ -1,5 +1,5 @@
 ---
-updated_at: 2026-12-12T00:03:09+07:00
+updated_at: 2026-12-12T09:31:55+07:00
 ---
 
 # Plan: join a team with the host's approval
@@ -81,9 +81,13 @@ Gaps found:
 - Two installs on one host need different `--machine-name` values.
 - A second team on an approved machine needs `--team-id` and its own approval.
 
+## Join password
+
+A team can have a password that skips the owner's approval. It is set with `owner-cli.js password set <team>`, expires after 24 hours by default, and is sent with `remote.sh pull --password-file`. Wrong guesses are limited per team and per address. See `server/README.md`.
+
 ## Later, only if the flow above is not enough
 
-An invite link with expiry and an optional password, where the link pre-selects the team and the host still approves. This is new server and client code on top of upstream, best proposed to upstream first.
+An invite link with expiry, where the link pre-selects the team. This is new server and client code on top of upstream, best proposed to upstream first.
 
 ## Open points
 

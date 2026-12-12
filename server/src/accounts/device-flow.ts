@@ -35,6 +35,8 @@ export async function issueGrant(
     // more teams): the grant names the existing device up front, so approval
     // and the next poll bind the team without minting a second device.
     existingDeviceId?: string | null;
+    // A grant the join password already settled: it starts approved.
+    approved?: boolean;
   },
 ): Promise<Issued> {
   return inTransaction(pool, async (client) => {
@@ -53,12 +55,13 @@ export async function issueGrant(
     await client.query(
       `INSERT INTO device_grants
          (grant_id, device_code_hash, user_code_digest, client_id, machine_name,
-          device_type, team_id, expires_at, env_markers, device_recipient, device_sign_key, device_id)
+          device_type, team_id, expires_at, env_markers, device_recipient, device_sign_key, device_id, state)
        VALUES ($1, $2, $3, $4, $5, $6, $7,
-               clock_timestamp() + make_interval(secs => $8), $9, $10, $11, $12)`,
+               clock_timestamp() + make_interval(secs => $8), $9, $10, $11, $12, $13)`,
       [uuidv7(), material.deviceCodeHash, material.userCodeDigest, input.clientId,
         input.machineName, input.deviceType, input.teamId, GRANT_TTL_SECONDS,
-        input.envMarkers, input.deviceRecipient, input.deviceSignKey, input.existingDeviceId ?? null],
+        input.envMarkers, input.deviceRecipient, input.deviceSignKey, input.existingDeviceId ?? null,
+        input.approved ? "approved" : "pending"],
     );
     return { material, expiresIn: GRANT_TTL_SECONDS, interval: POLL_INTERVAL_SECONDS };
   });

@@ -1165,6 +1165,14 @@ class Handler(BaseHTTPRequestHandler):
             if "env_markers" in body and "env-markers" not in FEATURES:
                 self._send_json(400, {"error": "bad_request"})
                 return
+            # MOCK_JOIN_PASSWORD=<pw>: the server settles an approval by this password.
+            if "join_password" in body:
+                if not os.environ.get("MOCK_JOIN_PASSWORD"):
+                    self._send_json(400, {"error": "bad_request"})
+                    return
+                if body["join_password"] != os.environ["MOCK_JOIN_PASSWORD"]:
+                    self._send_json(401, {"error": "invalid_join_password"})
+                    return
             if "device_id" not in body and (not body.get("device_recipient") or not body.get("device_sign_key")):
                 self._send_json(400, {"error": "device_keys_required",
                                       "message": "this server needs a newer agmsg: update agmsg and run the command again"})
@@ -1208,6 +1216,8 @@ class Handler(BaseHTTPRequestHandler):
             }
             if VERIFICATION_URI_COMPLETE:
                 response["verification_uri_complete"] = VERIFICATION_URI_COMPLETE
+            if "join_password" in body:
+                response["auto_approved"] = True
             self._send_json(200, response)
             return
         if self.path == "/v1/device/token":

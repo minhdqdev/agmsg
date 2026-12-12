@@ -270,6 +270,16 @@ The client sends a credential only to a server this machine is approved at. To a
 
 There is one approved machine per agmsg install (per `--cmd` name), shared by every team that install syncs; a second install on the same computer is a separate machine and is approved on its own. Connecting or pulling another team on an approved machine asks for approval to add that team, and does not make new keys.
 
+### Joining with a password
+
+A server that lists `join-password` lets the owner give a team a password. A machine that sends it joins that team with no approval:
+
+```sh
+printf '%s\n' '<password>' | bash ~/.agents/skills/agmsg/scripts/remote.sh pull --endpoint <url> --password-file - <team>
+```
+
+`--password` asks for it at a hidden prompt, and `--password-file <path>` reads the first line of a file. The password is never taken from an argument and never reaches the sync engine. A wrong, expired or unknown password is refused with one message, and nothing is changed. The password is for `pull`: the first machine still registers the team with `connect`. The server owner sets and clears it, see the server's README.
+
 ### What an approved machine can reach
 
 A machine reaches the teams it was approved for, and only through its access token. Today a server grants all of the account's teams to every approved machine. Its sealed key bundles open only with its own device key. The tokens of one machine do not cancel each other: the sync engine, `send`, `inbox`, `fetch` and `status` can all hold one at the same time.

@@ -23,8 +23,8 @@ export function originFeatures(
   // profile.
   if (profile !== "accounts") return ["claim-fence"];
   return escrowBackend === "none"
-    ? ["device-approval", "env-markers", "claim-fence"]
-    : ["device-approval", "env-markers", "key-escrow", "claim-fence"];
+    ? ["device-approval", "env-markers", "claim-fence", "join-password"]
+    : ["device-approval", "env-markers", "key-escrow", "claim-fence", "join-password"];
 }
 
 // Team-level: from authenticated GET /v1/capabilities, after connect.

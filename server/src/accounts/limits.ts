@@ -33,6 +33,8 @@ export class FixedWindowCounter {
 
 export const DEVICE_LIMITS = {
   issuePerAddressPerHour: 20,
+  // Join password attempts per source address.
+  joinPasswordPerAddressPerHour: 20,
   // Sign-in and approval attempts, per source address. The owner secret is the
   // only credential here, so guessing it is bounded by this and by its length.
   signInPerAddressPerHour: 10,

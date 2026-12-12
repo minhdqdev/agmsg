@@ -4,6 +4,8 @@ import { z } from "zod";
 import type { Config } from "../config.js";
 import { removeDevice } from "./device-removal.js";
 import { userCodeDigestOf } from "./codes.js";
+import { checkJoinPassword } from "./join-password.js";
+import { teamNameSchema } from "../protocol.js";
 import {
   AdmissionError, decideGrant, findPendingGrant, issueGrant,
   listTeams, pollToken,
@@ -53,11 +55,15 @@ const codeBody = z.object({
   // re-plan) and this server has nowhere else to put a second one yet.
   team_id: uuid.optional(),
   team_ids: z.array(uuid).min(1).optional(),
+  // The team's join password, which settles the approval. team_name names the
+  // team when the machine has no id for it; either is read only with a password.
+  join_password: z.string().min(1).max(256).optional(),
+  team_name: teamNameSchema.optional(),
   // Ids of the environment markers that matched on the machine: ids only, never
   // values. At most 8, unique; the server stores them and does not interpret them.
   env_markers: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u)).max(8)
     .refine((ids) => new Set(ids).size === ids.length).optional(),
-}).strict();
+}).strict().refine((value) => value.team_name === undefined || value.join_password !== undefined);
 
 // Grant-add: an already-approved device asks for (today, a no-op) grants on
 // more teams, proving itself with its own signature instead of sending keys
@@ -69,6 +75,7 @@ const grantAddBody = z.object({
   audience: z.string().min(1).max(512),
   team_ids: z.array(uuid).min(1),
   sig: z.string().min(1).max(256),
+  join_password: z.string().min(1).max(256).optional(),
 }).strict();
 
 const tokenBody = z.object({
@@ -119,11 +126,12 @@ export async function registerDeviceRoutes(
   const tokenLimiter = new FixedWindowCounter();
   const unknownCodeLimiter = new FixedWindowCounter();
   const tokenIssueLimiter = new FixedWindowCounter();
+  const joinPasswordLimiter = new FixedWindowCounter();
   const sweeper = setInterval(() => {
     const now = Date.now();
     for (const limiter of [
       issueLimiter, signInLimiter, actionLimiter, attemptLimiter, tokenLimiter,
-      unknownCodeLimiter, tokenIssueLimiter,
+      unknownCodeLimiter, tokenIssueLimiter, joinPasswordLimiter,
     ]) limiter.sweep(now);
   }, 10 * 60 * 1000);
   sweeper.unref();
@@ -137,6 +145,25 @@ export async function registerDeviceRoutes(
       done(null, Object.fromEntries(new URLSearchParams(typeof body === "string" ? body : body.toString("utf8"))));
     },
   );
+
+  // The team a correct join password names, or null with the refusal already
+  // sent. One refusal for every cause, so a caller learns nothing about teams.
+  async function settleByPassword(
+    request: FastifyRequest, reply: FastifyReply,
+    input: { teamId: string | null; teamName: string | null; password: string },
+  ): Promise<string | null> {
+    if (!joinPasswordLimiter.hit(`pw:${request.ip}`, DEVICE_LIMITS.joinPasswordPerAddressPerHour, Date.now())) {
+      void reply.status(429).send({ error: "slow_down" });
+      return null;
+    }
+    const teamId = await checkJoinPassword(pool, input);
+    if (teamId === null) {
+      void reply.status(401).send({ error: "invalid_join_password" });
+      return null;
+    }
+    request.log.info({ event: "device.join_password", team_id: teamId }, "machine joined with the team password");
+    return teamId;
+  }
 
   // ---- the machine ----------------------------------------------------
 
@@ -168,15 +195,24 @@ export async function registerDeviceRoutes(
       );
       const device = existing.rows[0];
       if (!device) return reply.status(401).send({ error: "unauthenticated" });
+      let approvedTeam: string | null = null;
+      if (grantAdd.data.join_password !== undefined) {
+        approvedTeam = await settleByPassword(request, reply, {
+          teamId: grantAdd.data.team_ids[0] ?? null, teamName: null, password: grantAdd.data.join_password,
+        });
+        if (approvedTeam === null) return reply;
+      }
       const issued = await issueGrant(pool, {
         clientId: grantAdd.data.client_id, machineName: device.name, deviceType: device.device_type,
-        teamId: grantAdd.data.team_ids[0] ?? null, envMarkers: [],
+        teamId: approvedTeam ?? grantAdd.data.team_ids[0] ?? null, envMarkers: [],
         deviceRecipient: null, deviceSignKey: null, existingDeviceId: grantAdd.data.device_id,
+        approved: approvedTeam !== null,
       });
       const verificationUri = `${publicUrl}/approve`;
       return reply.status(200).send({
         device_code: issued.material.deviceCode, user_code: issued.material.userCode,
         verification_uri: verificationUri, expires_in: issued.expiresIn, interval: issued.interval,
+        ...(approvedTeam !== null ? { auto_approved: true } : {}),
       });
     }
     // Missing keys get their own named refusal (the contract's
@@ -196,13 +232,22 @@ export async function registerDeviceRoutes(
     if (!issueLimiter.hit(`ip:${request.ip}`, DEVICE_LIMITS.issuePerAddressPerHour, Date.now())) {
       return reply.status(429).send({ error: "slow_down" });
     }
+    let approvedTeam: string | null = null;
+    if (body.data.join_password !== undefined) {
+      approvedTeam = await settleByPassword(request, reply, {
+        teamId: body.data.team_id ?? body.data.team_ids?.[0] ?? null,
+        teamName: body.data.team_name ?? null, password: body.data.join_password,
+      });
+      if (approvedTeam === null) return reply;
+    }
     let issued;
     try {
       issued = await issueGrant(pool, {
         clientId: body.data.client_id,
         machineName: body.data.machine_name,
         deviceType: body.data.device_type ?? "unknown",
-        teamId: body.data.team_id ?? body.data.team_ids?.[0] ?? null,
+        teamId: approvedTeam ?? body.data.team_id ?? body.data.team_ids?.[0] ?? null,
+        approved: approvedTeam !== null,
         envMarkers: body.data.env_markers ?? [],
         deviceRecipient: body.data.device_recipient,
         deviceSignKey: body.data.device_sign_key,
@@ -222,6 +267,7 @@ export async function registerDeviceRoutes(
       verification_uri: verificationUri,
       expires_in: issued.expiresIn,
       interval: issued.interval,
+      ...(approvedTeam !== null ? { auto_approved: true } : {}),
     });
   });
 

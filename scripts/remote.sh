@@ -2473,8 +2473,31 @@ _remote_resolve_team_id() {
 }
 
 # The other half of connect: this machine takes a team it does not have.
+# _remote_load_join_password <source> -> AGMSG_JOIN_PASSWORD, from a hidden prompt,
+# a file, or stdin (-). The password is never taken from an argument, so it is
+# in no process list. Without a source, AGMSG_JOIN_PASSWORD from the
+# environment is used as is.
+_remote_load_join_password() {
+  local source="$1" pw=""
+  case "$source" in
+    '') return 0 ;;
+    prompt)
+      if [ ! -r /dev/tty ]; then echo "agmsg: --password needs a terminal; use --password-file <path|-> instead" >&2; return 1; fi
+      printf 'Join password: ' >&2
+      IFS= read -r -s pw < /dev/tty || true
+      printf '\n' >&2 ;;
+    file:-) IFS= read -r pw || true ;;
+    file:*)
+      [ -r "${source#file:}" ] || { echo "agmsg: cannot read the password file ${source#file:}" >&2; return 1; }
+      IFS= read -r pw < "${source#file:}" || true ;;
+  esac
+  [ -n "$pw" ] || { echo "agmsg: the join password is empty; nothing was sent" >&2; return 1; }
+  AGMSG_JOIN_PASSWORD="$pw"
+  export AGMSG_JOIN_PASSWORD
+}
+
 cmd_pull() {
-  local endpoint="" team_id="" team="" sync_kind="" device_endpoint_arg="" positional=() orig_args=("$@")
+  local endpoint="" team_id="" team="" sync_kind="" device_endpoint_arg="" positional=() orig_args=("$@") join_pw_source=""
   REMOTE_DEVICE_RESUME_ORG=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -2490,12 +2513,15 @@ cmd_pull() {
       --machine-name=*) REMOTE_DEVICE_MACHINE_NAME="${1#--machine-name=}"; shift ;;
       --sync) sync_kind="${2:?--sync requires fetch or engine}"; shift 2 ;;
       --sync=*) sync_kind="${1#--sync=}"; shift ;;
+      --password) join_pw_source=prompt; shift ;;
+      --password-file) join_pw_source="file:${2:?--password-file requires a path or -}"; shift 2 ;;
+      --password-file=*) join_pw_source="file:${1#--password-file=}"; shift ;;
       *) positional+=("$1"); shift ;;
     esac
   done
   [ -n "$sync_kind" ] || sync_kind="$(_remote_default_sync_kind)"
   case "$sync_kind" in engine|fetch) ;; *) echo "agmsg: --sync takes fetch or engine; nothing was changed" >&2; exit 1 ;; esac
-  : "${endpoint:?Usage: remote.sh pull --endpoint <url> [--device-endpoint <url>] [--team-id <uuid>] [--org <org_id>] [--sync fetch|engine] <team>}"
+  : "${endpoint:?Usage: remote.sh pull --endpoint <url> [--device-endpoint <url>] [--team-id <uuid>] [--org <org_id>] [--sync fetch|engine] [--password | --password-file <path|->] <team>}"
   _remote_validate_endpoint "$endpoint" || exit 1
   endpoint="${endpoint%/}"
   # See cmd_connect: a caller that already adopted the device itself names the
@@ -2507,6 +2533,8 @@ cmd_pull() {
   team="${positional[0]:-}"
   [ -n "$team" ] || { echo "agmsg: pull requires a local team name" >&2; exit 1; }
   agmsg_validate_team_name "$team" || exit 1
+  _remote_load_join_password "$join_pw_source" || exit 1
+  REMOTE_JOIN_TEAM_NAME="$team"
 
   # Device approval, when the server offers it: the origin becomes the data
   # address the rest of pull uses unchanged. A machine pulling holds no history
@@ -3685,11 +3713,11 @@ _remote_sync_engine_start() {
 _remote_sync_engine_spawn() {   # <logfile> <cmd...>
   local logfile="$1"; shift
   if command -v setsid >/dev/null 2>&1; then
-    setsid "$@" >> "$logfile" 2>&1 3>&- 4>&- &
+    setsid env -u AGMSG_JOIN_PASSWORD "$@" >> "$logfile" 2>&1 3>&- 4>&- &
   elif command -v perl >/dev/null 2>&1; then
-    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' -- "$@" >> "$logfile" 2>&1 3>&- 4>&- &
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' -- env -u AGMSG_JOIN_PASSWORD "$@" >> "$logfile" 2>&1 3>&- 4>&- &
   else
-    nohup "$@" >> "$logfile" 2>&1 3>&- 4>&- &
+    nohup env -u AGMSG_JOIN_PASSWORD "$@" >> "$logfile" 2>&1 3>&- 4>&- &
   fi
 }
 
@@ -6829,10 +6857,35 @@ _remote_device_flow_run() {
       return 1
     fi
   fi
+  local auto=0 post_body
+  if [ "$resumed" -eq 0 ] && [ -n "${AGMSG_JOIN_PASSWORD:-}" ]; then
+    if ! _remote_server_lists_feature "$origin" join-password >/dev/null; then
+      rm -f "$out" "$pollbody"
+      echo "agmsg: this server does not accept a join password; ask its owner to approve this machine instead. Nothing was sent." >&2
+      return 1
+    fi
+  fi
   if [ "$resumed" -eq 0 ]; then
     local reused_try=0
     while :; do
-      code="$(_remote_http_json_call POST "$origin/v1/device/code" "$body" "$out")" || code="000"
+      post_body="$body"
+      if [ -n "${AGMSG_JOIN_PASSWORD:-}" ]; then
+        post_body="$body.pw"
+        if ! ( umask 077; python3 -c '
+import json, os, sys
+doc = json.load(open(sys.argv[1]))
+doc["join_password"] = os.environ["AGMSG_JOIN_PASSWORD"]
+if sys.argv[2] and not doc.get("team_ids") and not doc.get("team_id") and "device_id" not in doc:
+    doc["team_name"] = sys.argv[2]
+print(json.dumps(doc))
+' "$body" "${REMOTE_JOIN_TEAM_NAME:-}" > "$post_body" ); then
+          rm -f "$post_body" "$out" "$pollbody"
+          echo "agmsg: could not add the join password to the request; nothing was sent" >&2
+          return 1
+        fi
+      fi
+      code="$(_remote_http_json_call POST "$origin/v1/device/code" "$post_body" "$out")" || code="000"
+      [ "$post_body" = "$body" ] || rm -f "$post_body"
       if [ "$code" = "429" ]; then
         # Rate limited: ask again after the server's wait instead of ending the approval. When the
         # wait is longer than this command's own bound, or after a few asks, say so and stop;
@@ -6879,6 +6932,7 @@ _remote_device_flow_run() {
       _remote_say_server_message "$(cat "$out" 2>/dev/null || true)"
       rm -f "$out" "$pollbody"
       case "$err" in
+        invalid_join_password) echo "agmsg: the join password was not accepted: it is wrong, expired, or this team has none. Nothing was changed" >&2 ;;
         device_keys_required) echo "agmsg: this server asks for device keys, which this agmsg does not send; update agmsg and run the command again. Nothing was changed" >&2 ;;
         key_proof_reused) echo "agmsg: the server saw this request twice; run the command again" >&2 ;;
         *) echo "agmsg: the server did not open an approval (HTTP $code${err:+, $err}); nothing was changed" >&2 ;;
@@ -6892,6 +6946,7 @@ _remote_device_flow_run() {
     complete_uri="$(_remote_device_field "$doc" '$.verification_uri_complete')"
     interval="$(_remote_device_field "$doc" '$.interval')"
     expires="$(_remote_device_field "$doc" '$.expires_in')"
+    case "$(_remote_device_field "$doc" '$.auto_approved')" in true|1) auto=1 ;; esac
     case "$interval" in ''|*[!0-9]*) interval=5 ;; esac
     case "$expires" in ''|*[!0-9]*) expires=900 ;; esac
     if [ -z "$device_code" ] || [ -z "$user_code" ] || [ -z "$uri" ]; then
@@ -6914,6 +6969,9 @@ _remote_device_flow_run() {
   # matches verification_uri's, so a server cannot point us at an address we never asked for.
   # The code line stays printed either way: the fallback if the link is unusable, and the
   # value the page shows to compare against, which the walk scripts also read.
+  if [ "$auto" -eq 1 ]; then
+    echo "The join password was accepted; the owner does not need to approve this machine." >&2
+  else
   if [ -n "$complete_uri" ] && [ "$(_remote_endpoint_origin "$complete_uri")" = "$(_remote_endpoint_origin "$uri")" ]; then
     echo "To $what, open this link and approve (sign in as an owner or admin):" >&2
     echo "  $complete_uri" >&2
@@ -6926,6 +6984,7 @@ _remote_device_flow_run() {
     echo "(This is the request an earlier run opened; if you already approved it, this finishes now.)" >&2
   fi
   echo "Waiting for approval (up to $(( (expires + 59) / 60 )) minutes)..." >&2
+  fi
   printf '{"device_code":"%s","client_id":"%s"}' "$device_code" "$_REMOTE_DEVICE_CLIENT_ID" > "$pollbody"
   deadline=$(( $(date +%s) + expires ))
   while :; do

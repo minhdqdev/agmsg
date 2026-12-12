@@ -2078,3 +2078,68 @@ start_one_origin_device_mock() {
   lacks "$output" "code:"
   [ "$(curl -sS "$API_ENDPOINT/_test/device-state" | jq -r '.codes')" = 1 ]
 }
+
+# A server that lists join-password lets a machine that sends the team's password skip the
+# owner's approval. The password travels only in the approval request's body.
+@test "device pull: a join password settles the approval, so nothing waits for the owner" {
+  start_mock MOCK_FEATURES=device-approval,join-password MOCK_JOIN_PASSWORD=correct-horse-battery MOCK_TEAM_CIPHER_PROFILE=none
+  printf 'correct-horse-battery\n' > "$TEST_SKILL_DIR/pw"
+  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --password-file "$TEST_SKILL_DIR/pw" pulled-team
+  [ "$status" -eq 0 ]
+  has "$output" "join password was accepted"
+  lacks "$output" "enter the code"
+  lacks "$output" "correct-horse-battery"
+  [ "$(device_state | jq -r '.last_code_body.join_password')" = correct-horse-battery ]
+  [ "$(device_state | jq -r '.last_code_body.team_name')" = pulled-team ]
+  [ -f "$TEST_SKILL_DIR/teams/pulled-team/config.json" ]
+  stop_engine_of pulled-team
+}
+
+@test "device pull: the join password is not in the sync engine's environment" {
+  start_mock MOCK_FEATURES=device-approval,join-password MOCK_JOIN_PASSWORD=correct-horse-battery MOCK_TEAM_CIPHER_PROFILE=none
+  printf 'correct-horse-battery\n' > "$TEST_SKILL_DIR/pw"
+  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --password-file "$TEST_SKILL_DIR/pw" pulled-team
+  [ "$status" -eq 0 ]
+  pid="$(cat "$TEST_SKILL_DIR/run/remote-sync.pulled-team.pid")"
+  [ -n "$pid" ]
+  ! tr '\0' '\n' < "/proc/$pid/environ" | grep -q 'AGMSG_JOIN_PASSWORD'
+  stop_engine_of pulled-team
+}
+
+@test "device pull: the team id given on the command line is used and no team name is sent" {
+  start_mock MOCK_FEATURES=device-approval,join-password MOCK_JOIN_PASSWORD=correct-horse-battery MOCK_TEAM_CIPHER_PROFILE=none
+  printf 'correct-horse-battery\n' > "$TEST_SKILL_DIR/pw"
+  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --team-id "$PULL_TEAM_ID" --password-file "$TEST_SKILL_DIR/pw" cloned
+  [ "$status" -eq 0 ]
+  [ "$(device_state | jq -r '.last_code_body | has("team_name")')" = false ]
+  [ "$(device_state | jq -r '.last_code_body.team_ids[0]')" = "$PULL_TEAM_ID" ]
+  stop_engine_of cloned
+}
+
+@test "device pull: a wrong join password is refused and nothing is pulled" {
+  start_mock MOCK_FEATURES=device-approval,join-password MOCK_JOIN_PASSWORD=correct-horse-battery MOCK_TEAM_CIPHER_PROFILE=none
+  printf 'wrong-password-here\n' > "$TEST_SKILL_DIR/pw"
+  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --password-file "$TEST_SKILL_DIR/pw" pulled-team
+  [ "$status" -ne 0 ]
+  has "$output" "join password was not accepted"
+  lacks "$output" "wrong-password-here"
+  [ ! -e "$TEST_SKILL_DIR/teams/pulled-team/config.json" ]
+}
+
+@test "device pull: a server that does not list join-password is sent no password" {
+  start_mock MOCK_FEATURES=device-approval MOCK_TEAM_CIPHER_PROFILE=none
+  printf 'correct-horse-battery\n' > "$TEST_SKILL_DIR/pw"
+  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --password-file "$TEST_SKILL_DIR/pw" pulled-team
+  [ "$status" -ne 0 ]
+  has "$output" "does not accept a join password"
+  [ "$(device_state | jq -r '.codes')" = 0 ]
+}
+
+@test "device pull: an empty password file is refused before anything is sent" {
+  start_mock MOCK_FEATURES=device-approval,join-password MOCK_JOIN_PASSWORD=correct-horse-battery
+  : > "$TEST_SKILL_DIR/pw"
+  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --password-file "$TEST_SKILL_DIR/pw" pulled-team
+  [ "$status" -ne 0 ]
+  has "$output" "join password is empty"
+  [ "$(device_state | jq -r '.codes')" = 0 ]
+}

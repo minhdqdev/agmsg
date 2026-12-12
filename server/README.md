@@ -50,6 +50,22 @@ node dist/src/owner-cli.js list
 node dist/src/owner-cli.js remove <device-id>
 ```
 
+## Join passwords
+
+A team can have a join password. A machine that sends it joins that team without the owner approving it, and still gets the team key through escrow. Run these where the server runs, with `DATABASE_URL` set:
+
+```sh
+node dist/src/owner-cli.js password set <team> [--expires-in <hours>|never] [--stdin]
+node dist/src/owner-cli.js password clear <team>
+node dist/src/owner-cli.js password list
+```
+
+`set` makes a password and prints it once, or reads one from stdin with `--stdin` (12 to 256 characters). The default expiry is 24 hours. Setting a password again replaces the old one. Only a salted scrypt hash is stored.
+
+Guessing is bounded: ten wrong guesses in an hour lock the team's password for the rest of that hour, and each source address gets 20 attempts an hour (see `AGMSG_TRUST_PROXY`). A wrong password, a team without one, an expired one and an unknown team all get the same `401 invalid_join_password`. The lock also stops the right password, so anyone who can reach the server can keep a team's password join shut; owner approval is unaffected.
+
+The server lists `join-password` in `features` on `GET /v1/health`. The request is `POST /v1/device/code` with `join_password`, and `team_name` when the machine has no team id. The answer carries `auto_approved: true`.
+
 ## Network boundary
 
 The no-auth profile is intended for a server on a network you control. Anyone

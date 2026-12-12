@@ -118,7 +118,7 @@ describeDatabase("accounts profile", () => {
     it("answers health at the origin with the origin features, no credential needed", async () => {
       const response = await app.inject({ method: "GET", url: "/v1/health" });
       expect(response.statusCode).toBe(200);
-      expect(response.json().features).toEqual(["device-approval", "env-markers", "claim-fence"]);
+      expect(response.json().features).toEqual(["device-approval", "env-markers", "claim-fence", "join-password"]);
       expect(response.headers["agmsg-protocol-version"]).toBe("1");
     });
 
@@ -127,7 +127,7 @@ describeDatabase("accounts profile", () => {
       await escrowed.ready();
       try {
         const response = await escrowed.inject({ method: "GET", url: "/v1/health" });
-        expect(response.json().features).toEqual(["device-approval", "env-markers", "key-escrow", "claim-fence"]);
+        expect(response.json().features).toEqual(["device-approval", "env-markers", "key-escrow", "claim-fence", "join-password"]);
       } finally {
         await escrowed.close();
       }
