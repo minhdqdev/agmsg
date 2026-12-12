@@ -3712,12 +3712,14 @@ _remote_sync_engine_start() {
 # until the CI timeout.
 _remote_sync_engine_spawn() {   # <logfile> <cmd...>
   local logfile="$1"; shift
+  # The engine outlives the join and has no use for the password.
+  local AGMSG_JOIN_PASSWORD; unset AGMSG_JOIN_PASSWORD
   if command -v setsid >/dev/null 2>&1; then
-    setsid env -u AGMSG_JOIN_PASSWORD "$@" >> "$logfile" 2>&1 3>&- 4>&- &
+    setsid "$@" >> "$logfile" 2>&1 3>&- 4>&- &
   elif command -v perl >/dev/null 2>&1; then
-    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' -- env -u AGMSG_JOIN_PASSWORD "$@" >> "$logfile" 2>&1 3>&- 4>&- &
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' -- "$@" >> "$logfile" 2>&1 3>&- 4>&- &
   else
-    nohup env -u AGMSG_JOIN_PASSWORD "$@" >> "$logfile" 2>&1 3>&- 4>&- &
+    nohup "$@" >> "$logfile" 2>&1 3>&- 4>&- &
   fi
 }
 
