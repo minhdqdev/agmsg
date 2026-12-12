@@ -1,5 +1,5 @@
 ---
-updated_at: 2026-12-12T14:59:05+07:00
+updated_at: 2026-12-12T16:14:12+07:00
 ---
 
 # Remote setup
@@ -15,6 +15,8 @@ With the team's [join password](#joining-with-a-password), a new machine needs n
 ```sh
 npx @minhdqdev/agmsg join https://<server-url>/<team>
 ```
+
+A bare team name, `npx @minhdqdev/agmsg join <team>`, means `https://agmsg.minhdq.dev`; set `AGMSG_ENDPOINT` to change that.
 
 It installs agmsg if needed, asks for the password and pulls the team. It needs Node.js, `bash`, `sqlite3`, `curl`, `python3` and `jq`. Then restart your agent and run `/agmsg` to pick an agent name.
 

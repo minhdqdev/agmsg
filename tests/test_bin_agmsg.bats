@@ -73,6 +73,17 @@ RT
   [ "$output" = "pull --endpoint https://example.test t" ]
 }
 
+@test "bin/agmsg.js: a bare team name means the default server, which AGMSG_ENDPOINT replaces" {
+  run node -e 'const m=require(process.argv[1]); console.log(m.pullArgs(m.parseJoinArgs(["vm101"], {}), {}).join(" "))' "$BIN"
+  [ "$output" = "pull --endpoint https://agmsg.minhdq.dev --password vm101" ]
+
+  run node -e 'const m=require(process.argv[1]); console.log(m.pullArgs(m.parseJoinArgs(["vm101"], {AGMSG_ENDPOINT:"https://other.test"}), {}).join(" "))' "$BIN"
+  [ "$output" = "pull --endpoint https://other.test --password vm101" ]
+
+  run node "$BIN" join agmsg.minhdq.dev/vm101
+  [ "$status" -eq 2 ]
+}
+
 @test "bin/agmsg.js: join refuses a link without a team, and an install that cannot take a password" {
   run node "$BIN" join https://example.test
   [ "$status" -eq 2 ]

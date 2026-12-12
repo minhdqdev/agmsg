@@ -6,7 +6,7 @@
 // git at run time.
 //
 // Usage:
-//   join <link>        Install if needed, then join the team at <server>/<team>.
+//   join <team|link>   Install if needed, then join the team.
 //   install [options]  Run the bundled installer.
 //   help, --help       Print usage.
 //   --version          Print this package's and the installed runtime's version.
@@ -20,6 +20,7 @@ const path = require('path');
 const PACKAGE_ROOT = path.join(__dirname, '..');
 const REPO_URL = 'https://github.com/minhdqdev/agmsg';
 const HOMEPAGE = 'https://agmsg.cc';
+const DEFAULT_SERVER = 'https://agmsg.minhdq.dev';
 const JOIN_TOOLS = ['bash', 'sqlite3', 'curl', 'python3', 'jq'];
 
 function readVersion() {
@@ -98,7 +99,8 @@ function printHelp() {
     'agmsg — cross-agent messaging',
     '',
     'Usage:',
-    '  agmsg join <link>         install if needed, then join the team at <server>/<team>',
+    '  agmsg join <team>         install if needed, then join the team on ' + DEFAULT_SERVER,
+    '  agmsg join <link>         the same for a team on another server, as <server>/<team>',
     '      --password-file <path|->  read the join password instead of prompting',
     '      --no-password             join by the owner\'s approval instead',
     '      --machine-name <name>     name this machine on the server',
@@ -228,9 +230,9 @@ function parseJoinArgs(args, env) {
     } else if (a.startsWith('--')) return { error: 'unknown join option: ' + a };
     else rest.push(a);
   }
-  if (rest.length !== 1) return { error: 'join takes one link' };
-  const link = parseLink(rest[0]);
-  if (!link) return { error: 'the link must look like https://<server>/<team>' };
+  if (rest.length !== 1) return { error: 'join takes one team name or link' };
+  const link = rest[0].includes('/') ? parseLink(rest[0]) : { endpoint: env.AGMSG_ENDPOINT || DEFAULT_SERVER, team: rest[0] };
+  if (!link) return { error: 'give a team name, or a link like https://<server>/<team>' };
   if (!/^[A-Za-z0-9._-]+$/.test(opts.cmd) || opts.cmd === '.' || opts.cmd === '..') {
     return { error: '--cmd must be a plain install name' };
   }
@@ -254,7 +256,7 @@ function runJoin(args) {
   const opts = parseJoinArgs(args, process.env);
   if (opts.error) {
     console.error('agmsg: ' + opts.error);
-    console.error('Usage: agmsg join https://<server>/<team>');
+    console.error('Usage: agmsg join <team>  or  agmsg join https://<server>/<team>');
     return 2;
   }
   const missing = missingTools(JOIN_TOOLS);
