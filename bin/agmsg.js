@@ -109,6 +109,8 @@ function printHelp() {
     '  agmsg send <team> <from> <to> <message>',
     '  agmsg inbox <team> <agent>',
     '  agmsg history <team> [agent] [limit]',
+    '  agmsg team <command>      list|show|join|leave|rename|rename-agent|delete',
+    '  agmsg remote <command>    connect|pull|status|disconnect a team on a server',
     '  agmsg daemon <command>    manage the agmsgd beta daemon (start|stop|status|enable|disable)',
     '  agmsg plugin <command>    manage plugin drivers (list|install|update|remove|trust|untrust)',
     '  agmsg --version           show this package and the installed runtime version',

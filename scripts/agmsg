@@ -14,6 +14,8 @@ commands:
   send <team> <from> <to> <message>         send a message (--body-file <path>, --body -)
   inbox <team> <agent> [--quiet]            show unread messages and mark them read
   history <team> [agent] [limit] [--before]  show past messages
+  team list|show|join|leave|rename|rename-agent|delete   manage teams (agmsg team help)
+  remote connect|pull|status|disconnect|...  sync a team with a server
   daemon start|stop|status|enable|disable   manage the agmsgd beta daemon
     status --all                           include older destination records
     status --json                          machine-readable status
@@ -26,7 +28,55 @@ Other commands are not available through `agmsg` in this version.
 USAGE
 }
 
+_team_usage() {
+  cat <<'USAGE'
+usage: agmsg team <command>
+
+  list [--json]                              list teams
+  show <team> [--json]                       show a team's members
+  join <team> <agent> [type] [project]       create a team or add an agent (default: claude-code, this folder)
+  leave <team> <agent>                       remove an agent
+  rename <old> <new>                         rename a team
+  rename-agent <team> <old> <new>            rename an agent
+  delete <team> [--force] [--purge-messages] delete a team (--force removes its members too)
+USAGE
+}
+
+_team() {
+  local verb="${1:-}" team
+  [ $# -eq 0 ] || shift
+  case "$verb" in
+    list) exec bash "$SCRIPT_DIR/team-list.sh" "$@" ;;
+    show)
+      [ $# -ge 1 ] || { _team_usage >&2; exit 2; }
+      exec bash "$SCRIPT_DIR/team.sh" "$@"
+      ;;
+    join)
+      [ $# -ge 2 ] || { _team_usage >&2; exit 2; }
+      exec bash "$SCRIPT_DIR/join.sh" "$1" "$2" "${3:-claude-code}" "${4:-$PWD}" "${@:5}"
+      ;;
+    leave) exec bash "$SCRIPT_DIR/leave.sh" "$@" ;;
+    rename) exec bash "$SCRIPT_DIR/rename-team.sh" "$@" ;;
+    rename-agent) exec bash "$SCRIPT_DIR/rename.sh" "$@" ;;
+    delete)
+      [ $# -ge 1 ] || { _team_usage >&2; exit 2; }
+      team="$1"; shift
+      exec bash "$SCRIPT_DIR/team.sh" "$team" --delete "$@"
+      ;;
+    help|--help|-h) _team_usage ;;
+    *) _team_usage >&2; exit 2 ;;
+  esac
+}
+
 case "${1:-}" in
+  team)
+    shift
+    _team "$@"
+    ;;
+  remote)
+    shift
+    exec bash "$SCRIPT_DIR/remote.sh" "$@"
+    ;;
   send|inbox|history)
     verb="$1"; shift
     exec bash "$SCRIPT_DIR/$verb.sh" "$@"

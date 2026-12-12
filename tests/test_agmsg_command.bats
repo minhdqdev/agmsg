@@ -60,6 +60,30 @@ teardown() {
   grep -Fq -- "send <team> <from> <to> <message>" <<<"$output"
 }
 
+@test "agmsg: team manages a team from create to delete, and remote reaches remote.sh" {
+  run bash "$AGMSG" team join t1 alice claude-code "$TEST_SKILL_DIR"
+  [ "$status" -eq 0 ]
+  run bash "$AGMSG" team show t1
+  grep -Fq -- "alice" <<<"$output"
+  run bash "$AGMSG" team rename-agent t1 alice carol
+  [ "$status" -eq 0 ]
+  run bash "$AGMSG" team rename t1 t2
+  [ "$status" -eq 0 ]
+  run bash "$AGMSG" team list
+  grep -Fq -- "t2" <<<"$output"
+  run bash "$AGMSG" team delete t2 --force --yes
+  [ "$status" -eq 0 ]
+  run bash "$AGMSG" team list
+  refute grep -Fq -- "t2" <<<"$output"
+
+  run bash "$AGMSG" team bogus
+  [ "$status" -eq 2 ]
+  grep -Fq -- "usage: agmsg team" <<<"$output"
+
+  run bash "$AGMSG" remote status
+  [ "$status" -eq 0 ]
+}
+
 @test "agmsg: plugin reaches plugin.sh with the arguments unchanged and is in the usage (#1594)" {
   run bash "$AGMSG" plugin bogus
   [ "$status" -eq 1 ]

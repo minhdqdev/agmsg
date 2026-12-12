@@ -1,6 +1,6 @@
 # agmsg
 
-> This is a fork of [fujibee/agmsg](https://github.com/fujibee/agmsg) that adds team join passwords. To join a team on the fork owner's server: `npx @minhdqdev/agmsg join <team>`; for another server: `npx @minhdqdev/agmsg join https://<server>/<team>`. Its `agmsg` command also has `send`, `inbox` and `history`. The rest of this page is upstream's; its `npx agmsg` installs upstream, not this fork.
+> This is a fork of [fujibee/agmsg](https://github.com/fujibee/agmsg) that adds team join passwords. To join a team on the fork owner's server: `npx @minhdqdev/agmsg join <team>`; for another server: `npx @minhdqdev/agmsg join https://<server>/<team>`. Its `agmsg` command also has `send`, `inbox`, `history`, `team` and `remote`. The rest of this page is upstream's; its `npx agmsg` installs upstream, not this fork.
 
 *[日本語](README.ja.md)*
 
