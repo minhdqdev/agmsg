@@ -1,5 +1,7 @@
 # agmsg
 
+> This is a fork of [fujibee/agmsg](https://github.com/fujibee/agmsg) that adds team join passwords. To join a team: `npx @minhdqdev/agmsg join https://<server>/<team>`. The rest of this page is upstream's; its `npx agmsg` installs upstream, not this fork.
+
 *[日本語](README.ja.md)*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/fujibee/agmsg/tests.yml?branch=main&label=CI&logo=github)](https://github.com/fujibee/agmsg/actions/workflows/tests.yml)
