@@ -32,13 +32,32 @@ teardown() {
   grep -Fq -- "reserved" <<<"$output"
 
   # A published-elsewhere verb is not passed through to its script.
-  run bash "$AGMSG" send x y z
+  run bash "$AGMSG" reset x y z
   [ "$status" -eq 2 ]
   grep -Fq -- "is not an agmsg command" <<<"$output"
 
   # daemon reaches daemon.sh with the arguments unchanged (its own usage text).
   run bash "$AGMSG" daemon bogus
   grep -Fq -- "agmsg daemon start|stop|status|enable|disable" <<<"$output"
+}
+
+@test "agmsg: send, inbox and history reach their scripts with the arguments unchanged" {
+  bash "$TEST_SKILL_DIR/scripts/join.sh" t1 alice claude-code "$TEST_SKILL_DIR" >/dev/null
+  bash "$TEST_SKILL_DIR/scripts/join.sh" t1 bob claude-code "$TEST_SKILL_DIR" >/dev/null
+
+  run bash "$AGMSG" send t1 alice bob "two words"
+  [ "$status" -eq 0 ]
+
+  run bash "$AGMSG" inbox t1 bob
+  [ "$status" -eq 0 ]
+  grep -Fq -- "two words" <<<"$output"
+
+  run bash "$AGMSG" history t1
+  [ "$status" -eq 0 ]
+  grep -Fq -- "two words" <<<"$output"
+
+  run bash "$AGMSG" help
+  grep -Fq -- "send <team> <from> <to> <message>" <<<"$output"
 }
 
 @test "agmsg: plugin reaches plugin.sh with the arguments unchanged and is in the usage (#1594)" {

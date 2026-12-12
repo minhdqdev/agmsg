@@ -1,6 +1,6 @@
 {
   "name": "@minhdqdev/agmsg",
-  "version": "1.10.0-rc.20",
+  "version": "1.10.0-rc.20.1",
   "description": "Cross-agent messaging for CLI AI agents, with join-by-link and team passwords. A fork of https://github.com/fujibee/agmsg.",
   "bin": {
     "agmsg": "bin/agmsg.js"

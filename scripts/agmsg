@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # The runtime `agmsg` command. Deliberately a small dispatcher: it names the
 # few verbs that are public in this version and hands each one to the script
-# that implements it. It does NOT forward arbitrary verbs to scripts/<verb>.sh;
-# names such as send / inbox / history are not published here yet.
+# that implements it. It does NOT forward arbitrary verbs to scripts/<verb>.sh.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,6 +11,9 @@ _usage() {
 usage: agmsg <command> [args]
 
 commands:
+  send <team> <from> <to> <message>         send a message (--body-file <path>, --body -)
+  inbox <team> <agent> [--quiet]            show unread messages and mark them read
+  history <team> [agent] [limit] [--before]  show past messages
   daemon start|stop|status|enable|disable   manage the agmsgd beta daemon
     status --all                           include older destination records
     status --json                          machine-readable status
@@ -25,6 +27,10 @@ USAGE
 }
 
 case "${1:-}" in
+  send|inbox|history)
+    verb="$1"; shift
+    exec bash "$SCRIPT_DIR/$verb.sh" "$@"
+    ;;
   daemon)
     shift
     exec bash "$SCRIPT_DIR/daemon.sh" "$@"
