@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
@@ -108,6 +108,37 @@ describeDatabase("join password", () => {
     expect(code.statusCode, code.body).toBe(200);
     const ready = await poll(code.json().device_code);
     expect(ready.json().team_ids).toEqual([teamA]);
+  });
+
+  it("lets an approved machine ask for a further team by name with its password", async () => {
+    await setJoinPassword(pool, teamB, "the second team password", 24);
+    const keys = generateKeyPairSync("ed25519");
+    const der = keys.publicKey.export({ format: "der", type: "spki" }) as Buffer;
+    const first = await requestCode({
+      team_id: teamA, join_password: secret,
+      device_sign_key: der.subarray(der.length - 32).toString("base64url"),
+    });
+    const deviceId = (await poll(first.json().device_code)).json().device_id as string;
+    const nil = "00000000-0000-0000-0000-000000000000";
+
+    async function grantAdd(teamIds: string[], extra: Record<string, unknown>) {
+      const nonce = (await post("/v1/token/nonce", { device_id: deviceId })).json().nonce as string;
+      const message = `agmsg-grant-add-v1\n${origin}\n${deviceId}\n${nonce}\n${[...teamIds].sort().join(",")}`;
+      return post("/v1/device/code", {
+        client_id: "agmsg-cli", device_id: deviceId, nonce, audience: origin, team_ids: teamIds,
+        sig: sign(null, Buffer.from(message), keys.privateKey).toString("base64url"), ...extra,
+      });
+    }
+
+    const code = await grantAdd([nil], { team_name: "beta", join_password: "the second team password" });
+    expect(code.statusCode, code.body).toBe(200);
+    expect(code.json().auto_approved).toBe(true);
+    expect((await poll(code.json().device_code)).json().team_ids).toEqual([teamB]);
+
+    expect((await grantAdd([nil], { team_name: "beta", join_password: "wrong password here" })).statusCode).toBe(401);
+    expect((await grantAdd([nil], { team_name: "beta" })).statusCode).toBe(400);
+    expect((await grantAdd([teamA], { team_name: "beta", join_password: "the second team password" })).statusCode).toBe(400);
+    await clearJoinPassword(pool, teamB);
   });
 
   it("does not let the password open another team", async () => {

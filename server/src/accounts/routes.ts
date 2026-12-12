@@ -29,6 +29,7 @@ import { authenticateBearer, issueNonce, issueToken, verifyGrantAddSignature } f
 // The machine-facing bodies are strict: an unknown field is a 400, never dropped.
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu);
+const NIL_TEAM_ID = "00000000-0000-0000-0000-000000000000";
 const age1Recipient = /^age1[0-9a-z]{58}$/u;
 // 32 raw bytes, base64url with no padding: 43 characters.
 const ed25519Base64url = /^[A-Za-z0-9_-]{43}$/u;
@@ -76,7 +77,11 @@ const grantAddBody = z.object({
   team_ids: z.array(uuid).min(1),
   sig: z.string().min(1).max(256),
   join_password: z.string().min(1).max(256).optional(),
-}).strict();
+  // A machine that knows a team only by name sends it here, with the password
+  // and the nil id in team_ids.
+  team_name: teamNameSchema.optional(),
+}).strict().refine((value) => value.team_name === undefined
+  || (value.join_password !== undefined && value.team_ids.length === 1 && value.team_ids[0] === NIL_TEAM_ID));
 
 const tokenBody = z.object({
   device_code: z.string().min(1).max(512),
@@ -198,7 +203,8 @@ export async function registerDeviceRoutes(
       let approvedTeam: string | null = null;
       if (grantAdd.data.join_password !== undefined) {
         approvedTeam = await settleByPassword(request, reply, {
-          teamId: grantAdd.data.team_ids[0] ?? null, teamName: null, password: grantAdd.data.join_password,
+          teamId: grantAdd.data.team_name === undefined ? grantAdd.data.team_ids[0] ?? null : null,
+          teamName: grantAdd.data.team_name ?? null, password: grantAdd.data.join_password,
         });
         if (approvedTeam === null) return reply;
       }

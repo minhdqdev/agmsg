@@ -1281,8 +1281,9 @@ class Handler(BaseHTTPRequestHandler):
                     # The data side refused until the grant arrived: the next data call is answered.
                     globals()["DATA_STATUS"] = ""
                 AUTHZ["last_grant_team_ids"] = last.get("team_ids")
-                GRANTED_TEAM_IDS.update(last.get("team_ids") or [])
-                answer["team_ids"] = last.get("team_ids")
+                granted = [PULL_TEAM_ID] if last.get("team_name") else last.get("team_ids")
+                GRANTED_TEAM_IDS.update(granted or [])
+                answer["team_ids"] = granted
             if DEVICE_TOKEN_TEAM_ID:
                 answer["team_id"] = DEVICE_TOKEN_TEAM_ID
             if DEVICE_TOKEN_TEAM_NAME:

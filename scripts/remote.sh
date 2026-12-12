@@ -1570,6 +1570,37 @@ _remote_device_machine_remember() {
   return 0
 }
 
+# _remote_device_grant_body <origin> <team-id> <body-file> -> writes this device's signed request
+# for a team. The module fetches a nonce, signs and prints the whole body (client id, device id,
+# nonce, audience, team ids, signature); only a signature is in it. Returns 1 when there is no
+# approved device to sign with.
+_remote_device_grant_body() {
+  local body="$3"
+  if ! _remote_device_module sign-grant "$1" "$2" > "$body.answer"; then
+    rm -f "$body.answer"; return 1
+  fi
+  # The module answers {"status":"ok","body":{...}}; the server is sent the body alone.
+  python3 -c '
+import json, sys
+answer = json.load(open(sys.argv[1]))
+open(sys.argv[2], "w").write(json.dumps(answer["body"]))
+' "$body.answer" "$body" || { rm -f "$body.answer"; echo "agmsg: the device module answered something unreadable; nothing was changed" >&2; return 1; }
+  rm -f "$body.answer"
+}
+
+# _remote_device_allow_by_name <origin> <team> -> an already-approved device asks for a team it
+# knows only by name, proving the right to it with the join password. The server answers with the
+# team's id (REMOTE_DEVICE_TEAM_ID).
+_remote_device_allow_by_name() {
+  local origin="$1" team="$2" body
+  body="$(mktemp "${TMPDIR:-/tmp}/agmsg-device-body.XXXXXX")" || return 1
+  if ! _remote_device_grant_body "$origin" "00000000-0000-0000-0000-000000000000" "$body" \
+     || ! _remote_device_flow "$origin" "allow this machine to use team '$team'" "$body"; then
+    rm -f "$body"; return 1
+  fi
+  rm -f "$body"
+}
+
 # _remote_device_approve <origin> <team> <position> [<team-id>] -> sets REMOTE_DEVICE_ADDRESS
 # (the server's own address) and REMOTE_DEVICE_POSITION (no subshell: the callers need both)
 #
@@ -1634,6 +1665,9 @@ _remote_device_approve() {
     # Agmsg cloud's api/sync host split, recorded at the approval that is being reused: data
     # calls move to that origin without a new device/token poll (there is none here).
     [ -z "$REMOTE_DEVICE_DATA_PLANE_NOW" ] || REMOTE_DEVICE_ADDRESS="$REMOTE_DEVICE_DATA_PLANE_NOW"
+    if [ -n "${AGMSG_JOIN_PASSWORD:-}" ] && [ -n "$new_team" ] && [ -z "$team_id_arg" ]; then
+      _remote_device_allow_by_name "$origin" "$team" || return 1
+    fi
     # A team this machine is registering for the first time is not in the grants of the approval it
     # already holds: ask for it before the registration (the owner approves, as for any grant).
     if [ -n "$new_team" ] && [ -n "$team_id_arg" ]; then
@@ -6887,7 +6921,8 @@ _remote_device_flow_run() {
 import json, os, sys
 doc = json.load(open(sys.argv[1]))
 doc["join_password"] = os.environ["AGMSG_JOIN_PASSWORD"]
-if sys.argv[2] and not doc.get("team_ids") and not doc.get("team_id") and "device_id" not in doc:
+by_name = doc.get("team_ids") == ["00000000-0000-0000-0000-000000000000"]
+if sys.argv[2] and (by_name or (not doc.get("team_ids") and not doc.get("team_id") and "device_id" not in doc)):
     doc["team_name"] = sys.argv[2]
 print(json.dumps(doc))
 ' "$body" "${REMOTE_JOIN_TEAM_NAME:-}" > "$post_body" ); then
@@ -7661,10 +7696,8 @@ cmd_grant_add() {
   fi
   origin="$(_remote_endpoint_display "$endpoint")"
   body="$(mktemp "${TMPDIR:-/tmp}/agmsg-device-body.XXXXXX")"
-  # The module fetches a nonce, signs the request and prints the whole body (client id, device id,
-  # nonce, audience, team ids, signature). Only a signature is in it.
-  if ! _remote_device_module sign-grant "$origin" "$team_id" > "$body.answer"; then
-    rm -f "$body" "$body.answer"
+  if ! _remote_device_grant_body "$origin" "$team_id" "$body"; then
+    rm -f "$body"
     if [ "$bound" -eq 1 ]; then
       echo "agmsg: this machine has no approved device at that server yet; run: remote.sh reapprove $team" >&2
     else
@@ -7672,13 +7705,6 @@ cmd_grant_add() {
     fi
     exit 1
   fi
-  # The module answers {"status":"ok","body":{...}}; the server is sent the body alone.
-  python3 -c '
-import json, sys
-answer = json.load(open(sys.argv[1]))
-open(sys.argv[2], "w").write(json.dumps(answer["body"]))
-' "$body.answer" "$body" || { rm -f "$body" "$body.answer"; echo "agmsg: the device module answered something unreadable; nothing was changed" >&2; exit 1; }
-  rm -f "$body.answer"
   if ! _remote_device_flow "$origin" "allow this machine to use team '$team'" "$body"; then
     rm -f "$body"
     # Bound to a local team, no recorded device_endpoint, and a 404 on the

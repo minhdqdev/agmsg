@@ -2106,6 +2106,24 @@ start_one_origin_device_mock() {
   stop_engine_of pulled-team
 }
 
+@test "device pull: an approved machine joins a further team by name with its password" {
+  start_mock MOCK_FEATURES=device-approval,join-password MOCK_JOIN_PASSWORD=correct-horse-battery MOCK_TEAM_CIPHER_PROFILE=none
+  printf 'correct-horse-battery\n' > "$TEST_SKILL_DIR/pw"
+  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --password-file "$TEST_SKILL_DIR/pw" pulled-team
+  [ "$status" -eq 0 ]
+  stop_engine_of pulled-team
+
+  run bash "$SCRIPTS/remote.sh" pull --endpoint "$ENDPOINT" --password-file "$TEST_SKILL_DIR/pw" second-team
+  [ "$status" -eq 0 ]
+  has "$output" "join password was accepted"
+  lacks "$output" "cannot find teams by name"
+  lacks "$output" "enter the code"
+  [ "$(device_state | jq -r '.last_code_body.team_name')" = second-team ]
+  [ "$(device_state | jq -r '.last_code_body.team_ids[0]')" = 00000000-0000-0000-0000-000000000000 ]
+  [ -f "$TEST_SKILL_DIR/teams/second-team/config.json" ]
+  stop_engine_of second-team
+}
+
 @test "device pull: the team id given on the command line is used and no team name is sent" {
   start_mock MOCK_FEATURES=device-approval,join-password MOCK_JOIN_PASSWORD=correct-horse-battery MOCK_TEAM_CIPHER_PROFILE=none
   printf 'correct-horse-battery\n' > "$TEST_SKILL_DIR/pw"
