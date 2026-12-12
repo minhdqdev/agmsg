@@ -1,8 +1,22 @@
+---
+updated_at: 2026-12-12T14:59:05+07:00
+---
+
 # Remote setup
 
 *[日本語](remote-setup.ja.md)*
 
 Paste one line into your agent, approve once in the browser, done.
+
+## Join with one command
+
+With the team's [join password](#joining-with-a-password), a new machine needs no checkout:
+
+```sh
+npx @minhdqdev/agmsg join https://<server-url>/<team>
+```
+
+It installs agmsg if needed, asks for the password and pulls the team. It needs Node.js, `bash`, `sqlite3`, `curl`, `python3` and `jq`. Then restart your agent and run `/agmsg` to pick an agent name.
 
 ## The short path
 

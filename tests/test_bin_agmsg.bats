@@ -62,17 +62,26 @@ RT
   grep -Fq -- '"error":true' <<<"$output"
 }
 
-@test "bin/agmsg.js: installer progress is visible before the network fetch" {
-  local bin="$BATS_TEST_TMPDIR/bin"
-  mkdir -p "$bin"
-  cat > "$bin/curl" <<'SH'
-#!/usr/bin/env bash
-printf 'fetch-started\n'
-exit 41
-SH
-  chmod +x "$bin/curl"
-  run bash -c 'PATH="$1:$PATH" node "$2" install --update 2>&1' _ "$bin" "$BIN"
-  [ "$status" -eq 41 ]
-  grep -q '^agmsg: downloading installer for ' <<< "${lines[0]}"
-  [ "${lines[1]}" = 'fetch-started' ]
+@test "bin/agmsg.js: a join link gives the server and the team, and prompts for the password by default" {
+  run node -e 'const m=require(process.argv[1]); const o=m.parseJoinArgs(["https://example.test/base/my-team"], {}); console.log(m.pullArgs(o, {}).join(" "))' "$BIN"
+  [ "$output" = "pull --endpoint https://example.test/base --password my-team" ]
+
+  run node -e 'const m=require(process.argv[1]); const o=m.parseJoinArgs(["--no-password","https://example.test/t"], {}); console.log(m.pullArgs(o, {}).join(" "))' "$BIN"
+  [ "$output" = "pull --endpoint https://example.test t" ]
+
+  run node -e 'const m=require(process.argv[1]); const o=m.parseJoinArgs(["https://example.test/t"], {}); console.log(m.pullArgs(o, {AGMSG_JOIN_PASSWORD:"x"}).join(" "))' "$BIN"
+  [ "$output" = "pull --endpoint https://example.test t" ]
+}
+
+@test "bin/agmsg.js: join refuses a link without a team, and an install that cannot take a password" {
+  run node "$BIN" join https://example.test
+  [ "$status" -eq 2 ]
+  grep -Fq 'https://<server>/<team>' <<<"$output"
+
+  local home="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$home/.agents/skills/agmsg/scripts"
+  : > "$home/.agents/skills/agmsg/scripts/remote.sh"
+  run env HOME="$home" node "$BIN" join https://example.test/t
+  [ "$status" -eq 1 ]
+  grep -Fq 'agmsg install --update' <<<"$output"
 }

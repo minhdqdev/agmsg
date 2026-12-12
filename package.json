@@ -1,7 +1,7 @@
 {
-  "name": "agmsg",
+  "name": "@minhdqdev/agmsg",
   "version": "1.10.0-rc.20",
-  "description": "Cross-agent messaging via SQLite for CLI AI agents (Claude Code, Codex, Gemini CLI, GitHub Copilot CLI, Antigravity, OpenCode). The npm package is a thin bootstrapper that fetches and runs the canonical bash installer at https://github.com/fujibee/agmsg.",
+  "description": "Cross-agent messaging for CLI AI agents, with join-by-link and team passwords. A fork of https://github.com/fujibee/agmsg.",
   "bin": {
     "agmsg": "bin/agmsg.js"
   },
@@ -11,10 +11,10 @@
   "homepage": "https://agmsg.cc",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fujibee/agmsg.git"
+    "url": "git+https://github.com/minhdqdev/agmsg.git"
   },
   "bugs": {
-    "url": "https://github.com/fujibee/agmsg/issues"
+    "url": "https://github.com/minhdqdev/agmsg/issues"
   },
   "author": "fujibee",
   "license": "MIT",
@@ -36,6 +36,13 @@
   },
   "files": [
     "bin/",
+    "scripts/",
+    "plugins/",
+    "install.sh",
+    "uninstall.sh",
+    "openai.yaml",
+    "VERSION",
+    "SKILL.md",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
